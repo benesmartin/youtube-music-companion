@@ -353,6 +353,7 @@ function renderArtists(state) {
 // One toast look; "success" just leaves sooner than notices/errors.
 let toastTimer = null;
 function showToast(text, kind = "notice") {
+  if (kind === "success") goodMoment();
   el("toast").textContent = text;
   el("toast").hidden = false;
   placeToast();
@@ -394,6 +395,7 @@ el("previous").addEventListener("click", () => send("previous"));
 el("like").addEventListener("click", () => {
   if (requireSignIn("signInLike")) return;
   send("toggleLike");
+  if (!lastState?.liked) goodMoment();
 });
 el("dislike").addEventListener("click", () => {
   if (requireSignIn("signInRate")) return;
@@ -479,7 +481,11 @@ el("open-ytm").addEventListener("click", async () => {
 // Toasts ride above the sheet while it's open, back to the bottom when not.
 function placeToast() {
   const sheet = el("action-sheet");
-  el("toast").style.bottom = sheet.hidden ? "" : `${sheet.offsetHeight + 10}px`;
+  const strip = el("rate-bar");
+  const below = !sheet.hidden
+    ? sheet.offsetHeight
+    : strip.offsetHeight && window.innerHeight - strip.getBoundingClientRect().top;
+  el("toast").style.bottom = below ? `${below + 10}px` : "";
 }
 
 function toggleMenu(open) {
@@ -3009,7 +3015,10 @@ function tryTab(candidates, index) {
       updateAutoplayToggle(msg.autoplay);
       lastQueue = msg.queue; // for Copy queue
       renderQueue(msg.queue);
-      if (queueSwitchLoaded && msg.queue.some((item) => item.selected)) doQueueSwitch();
+      if (queueSwitchLoaded && msg.queue.some((item) => item.selected)) {
+        doQueueSwitch();
+        goodMoment();
+      }
     } else if (msg.type === "history") renderHistory(msg.history);
     else if (msg.type === "ratings") {
       for (const [videoId, status] of Object.entries(msg.ratings)) setRowRating(videoId, status);
@@ -3022,8 +3031,10 @@ function tryTab(candidates, index) {
     else if (msg.type === "playlistStarted") {
       // Only act while a playlist-play switch is armed (videoId-less).
       if (queueSwitchFallback && queueSwitchVideoId === null) {
-        if (msg.ok) doQueueSwitch();
-        else {
+        if (msg.ok) {
+          doQueueSwitch();
+          goodMoment();
+        } else {
           setPendingPlay(null);
           clearTimeout(queueSwitchFallback);
           queueSwitchFallback = null;
@@ -3121,8 +3132,8 @@ const RATE_MIN_OPENS = 40;
 const RATE_SNOOZE_DAYS = 14;
 const RATE_SNOOZE_OPENS = 10;
 const RATE_MAX_ASKS = 3;
-// Once due it stays until answered, like the update notice: the x is one
-// click, and a strip that leaves on its own is one most people never saw.
+// Once due it waits for a good moment (see goodMoment) and then stays until
+// answered: a strip that leaves on its own is one most people never saw.
 const RATE_URLS = {
   firefox: "https://addons.mozilla.org/firefox/addon/companion-for-youtube-music/reviews/",
   chrome:
@@ -3164,7 +3175,9 @@ function updateNoticeDue(notice, version, existingUser) {
   return featureOf(notice.seen) !== feature;
 }
 
-let updateShowing = false;
+// Set for the rest of this popup: one strip per sitting, so a dismissed
+// notice does not make way for the ask until the next open.
+let updateAnnounced = false;
 
 async function announceUpdate(existingUser) {
   const version = ext.runtime.getManifest().version;
@@ -3180,7 +3193,7 @@ async function announceUpdate(existingUser) {
   } catch {
     return false;
   }
-  updateShowing = true;
+  updateAnnounced = true;
   // Named after the feature release, which is also where the button leads: a
   // patch on top of it has nothing of its own to announce.
   el("rate-text").textContent = t("updateText", `${feature}.0`);
@@ -3193,7 +3206,6 @@ async function announceUpdate(existingUser) {
 async function answerUpdate(open) {
   const version = ext.runtime.getManifest().version;
   el("rate-bar").hidden = true;
-  updateShowing = false;
   try {
     await ext.storage.local.set({ updateNotice: { seen: version } });
   } catch {
@@ -3202,7 +3214,7 @@ async function answerUpdate(open) {
   if (open) ext.tabs.create({ url: `${RELEASES_URL}v${featureOf(version)}.0` });
 }
 
-async function trackOpenAndMaybeAsk() {
+async function trackOpen() {
   let existingUser = false;
   try {
     const stored = (await ext.storage.local.get("rateState")).rateState ?? {};
@@ -3219,10 +3231,16 @@ async function trackOpenAndMaybeAsk() {
   } catch {
     return; // storage unavailable: never nag
   }
-  // One strip at a time, and the notice is the one with a date on it.
-  if (await announceUpdate(existingUser)) return;
-  if (!rateEligible(rateState)) return;
+  await announceUpdate(existingUser);
+}
+
+// Something just done through the popup worked: a success toast, a picked
+// song or playlist starting, a like. Asking then beats asking on open, when
+// the user came to do something else.
+function goodMoment() {
+  if (updateAnnounced || !el("rate-bar").hidden || !rateEligible(rateState)) return;
   el("rate-bar").hidden = false;
+  placeToast();
 }
 
 // A "not now" costs one of the three asks and buys a fortnight of silence.
@@ -3256,11 +3274,11 @@ async function answerRate(rated) {
   ext.tabs.create({ url: storeUrl() });
 }
 
-el("rate-go").addEventListener("click", () => (updateShowing ? answerUpdate(true) : answerRate(true)));
+el("rate-go").addEventListener("click", () => (updateAnnounced ? answerUpdate(true) : answerRate(true)));
 el("rate-dismiss").addEventListener("click", () =>
-  updateShowing ? answerUpdate(false) : answerRate(false)
+  updateAnnounced ? answerUpdate(false) : answerRate(false)
 );
 
 loadSettings();
 connect();
-trackOpenAndMaybeAsk();
+trackOpen();
