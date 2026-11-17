@@ -3126,7 +3126,7 @@ const RATE_MAX_ASKS = 3;
 const RATE_URLS = {
   firefox: "https://addons.mozilla.org/firefox/addon/companion-for-youtube-music/reviews/",
   chrome:
-    "https://chromewebstore.google.com/detail/companion-for-youtube-mus/iifmpealppkjdljfhbjcdgdgglflnfkl/reviews",
+    "https://chromewebstore.google.com/detail/companion-for-youtube-mus/iifmpealppkjdljfhbjcdgdgglflnfkl/reviews?utm_source=ytmc-rate",
 };
 
 // Pure so it can be tested without a clock or a browser.
