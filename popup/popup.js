@@ -3147,35 +3147,43 @@ const storeUrl = () =>
 let rateState = null;
 
 // ---- the update notice ----
-// Shares the rating strip: a feature release (x.y) announces itself once to
-// people who had the extension before it and links its release notes. It is
-// news, not a request, so unlike the ask it stays until it is answered.
+// Shares the rating strip: a feature release (x.y) announces itself to people
+// who had the extension before it and links its release notes. Left
+// unanswered it settles itself after a few opens, since the rating ask waits
+// behind it.
 const RELEASES_URL = "https://github.com/benesmartin/youtube-music-companion/releases/tag/";
 const featureOf = (version) => String(version).split(".").slice(0, 2).join(".");
+const UPDATE_MAX_SHOWS = 3;
 
-// Pure, like rateEligible. seen: the last version whose notice was settled.
+// Pure, like rateEligible. seen: the last version whose notice was settled;
+// shows: how often the notice for shownFor has been put up unanswered.
 function updateNoticeDue(notice, version, existingUser) {
+  const feature = featureOf(version);
+  if (notice?.shownFor === feature && notice.shows >= UPDATE_MAX_SHOWS) return false;
   if (!notice?.seen) return existingUser;
-  return featureOf(notice.seen) !== featureOf(version);
+  return featureOf(notice.seen) !== feature;
 }
 
 let updateShowing = false;
 
 async function announceUpdate(existingUser) {
   const version = ext.runtime.getManifest().version;
+  const feature = featureOf(version);
   try {
     const notice = (await ext.storage.local.get("updateNotice")).updateNotice ?? null;
     if (!updateNoticeDue(notice, version, existingUser)) {
       if (notice?.seen !== version) await ext.storage.local.set({ updateNotice: { seen: version } });
       return false;
     }
+    const shows = notice?.shownFor === feature ? notice.shows : 0;
+    await ext.storage.local.set({ updateNotice: { ...notice, shownFor: feature, shows: shows + 1 } });
   } catch {
     return false;
   }
   updateShowing = true;
   // Named after the feature release, which is also where the button leads: a
   // patch on top of it has nothing of its own to announce.
-  el("rate-text").textContent = t("updateText", `${featureOf(version)}.0`);
+  el("rate-text").textContent = t("updateText", `${feature}.0`);
   el("rate-go").textContent = t("updateGo");
   el("rate-dismiss").title = t("updateDismiss");
   el("rate-bar").hidden = false;
