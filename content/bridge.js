@@ -1423,7 +1423,6 @@
       browse?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
     if (!browse?.browseId || type !== pageType) return null;
     const column = (i) => runsText(r.flexColumns?.[i]?.musicResponsiveListItemFlexColumnRenderer?.text);
-    const thumbs = r.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
     const play =
       r.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
         ?.playNavigationEndpoint?.watchPlaylistEndpoint?.playlistId;
@@ -1434,7 +1433,31 @@
       playlistId: play ?? (browse.browseId.startsWith("VL") ? browse.browseId.slice(2) : null),
       title,
       subtitle: column(1),
-      thumb: (thumbs.find((t) => t.width >= 120) ?? thumbs[thumbs.length - 1])?.url ?? "",
+      thumb: rowThumb(r.thumbnail),
+    };
+  }
+
+  function rowThumb(thumbnail) {
+    const thumbs = thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
+    return (thumbs.find((t) => t.width >= 120) ?? thumbs[thumbs.length - 1])?.url ?? "";
+  }
+
+  // An album tile from an album page's carousel, shaped like parseCollectionRow's.
+  function parseAlbumTile(entry) {
+    const r = entry?.musicTwoRowItemRenderer;
+    const browse = r?.navigationEndpoint?.browseEndpoint;
+    const type =
+      browse?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+    const title = runsText(r?.title);
+    if (!browse?.browseId || type !== "MUSIC_PAGE_TYPE_ALBUM" || !title) return null;
+    return {
+      browseId: browse.browseId,
+      playlistId:
+        r.thumbnailOverlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
+          ?.playNavigationEndpoint?.watchPlaylistEndpoint?.playlistId ?? null,
+      title,
+      subtitle: runsText(r.subtitle),
+      thumb: rowThumb(r.thumbnailRenderer),
     };
   }
 
@@ -1632,10 +1655,16 @@
       const header = (
         columns?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents ?? []
       ).find((section) => section.musicResponsiveHeaderRenderer)?.musicResponsiveHeaderRenderer;
-      const shelf = (columns?.secondaryContents?.sectionListRenderer?.contents ?? []).find(
-        (section) => section.musicShelfRenderer
-      )?.musicShelfRenderer;
+      const sections = columns?.secondaryContents?.sectionListRenderer?.contents ?? [];
+      const shelf = sections.find((section) => section.musicShelfRenderer)?.musicShelfRenderer;
       if (!header && !shelf) return null;
+      // "Other versions" (editions that search collapses into one result) and
+      // the personal "Releases for you" differ only by their localized title
+      // and by item size: MEDIUM for versions, SMALL for releases.
+      const versions = sections
+        .map((section) => section.musicCarouselShelfRenderer)
+        .find((carousel) => carousel?.itemSize === "COLLECTION_STYLE_ITEM_SIZE_MEDIUM");
+      const versionAlbums = (versions?.contents ?? []).map(parseAlbumTile).filter(Boolean);
       const thumbs = header?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
       const thumb = thumbs.length ? thumbs[thumbs.length - 1].url : "";
       const artist = runsText(header?.straplineTextOne);
@@ -1664,6 +1693,12 @@
         // an album; every row carries it and so does the header's button.
         playlistId: tracks.find((track) => track.playlistId)?.playlistId ?? null,
         tracks,
+        otherVersions: versionAlbums.length
+          ? {
+              title: runsText(versions.header?.musicCarouselShelfBasicHeaderRenderer?.title),
+              albums: versionAlbums,
+            }
+          : null,
       };
     } catch (err) {
       return null;

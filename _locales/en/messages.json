@@ -38,6 +38,7 @@
   "openInYtm": { "message": "Open in YouTube Music" },
   "openPlaylist": { "message": "Open playlist" },
   "openAlbum": { "message": "Open album" },
+  "otherVersions": { "message": "Other versions" },
 
   "nothingPlaying": { "message": "Nothing is playing!" },
   "nothingPlayingSub": { "message": "Search or pick a playlist to get going" },

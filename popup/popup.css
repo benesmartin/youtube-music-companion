@@ -1681,6 +1681,12 @@ body.light #artwork-idle {
   white-space: nowrap;
 }
 
+/* The album bar already sticks to the pane's top; a sticky subheader would
+   stack on it. */
+#album-tracks .queue-subheader {
+  position: static;
+}
+
 /* ---- album loading skeleton ---- */
 /* The shape goes up first and every word arrives together. Each placeholder
    matches the metric of the thing it stands in for, so nothing moves when

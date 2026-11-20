@@ -38,6 +38,7 @@
   "openInYtm": { "message": "Otevřít v YouTube Music" },
   "openPlaylist": { "message": "Otevřít playlist" },
   "openAlbum": { "message": "Otevřít album" },
+  "otherVersions": { "message": "Jiné verze" },
 
   "nothingPlaying": { "message": "Nic nehraje!" },
   "nothingPlayingSub": { "message": "Začněte hledáním nebo výběrem playlistu" },

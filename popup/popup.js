@@ -2021,13 +2021,15 @@ function showSearchGroup() {
   list.scrollTop = 0;
 }
 
+function buildAlbumRow(item) {
+  return buildPlaylistRow(
+    { id: item.playlistId, title: item.title, subtitle: item.subtitle, thumb: item.thumb },
+    { onOpen: () => openAlbum(`browse/${item.browseId}`, item.title), openTitle: t("openAlbum") }
+  );
+}
+
 function buildSearchRow(group, item) {
-  if (group === "albums") {
-    return buildPlaylistRow(
-      { id: item.playlistId, title: item.title, subtitle: item.subtitle, thumb: item.thumb },
-      { onOpen: () => openAlbum(`browse/${item.browseId}`, item.title), openTitle: t("openAlbum") }
-    );
-  }
+  if (group === "albums") return buildAlbumRow(item);
   if (group === "playlists") {
     const pl = { id: item.browseId, title: item.title, subtitle: item.subtitle, thumb: item.thumb };
     return buildPlaylistRow(pl, { onOpen: () => openPlaylistFrom("search", pl) });
@@ -2449,6 +2451,8 @@ let albumPlaylistId = null; // OLAK5uy_ audio playlist, for play/shuffle
 let albumOpenUrl = ""; // browse/... href, for the open-in-YTM button
 let albumFailed = false; // a failed load may be retried by clicking again
 let albumVideoIds = []; // fallback for queueing, if get_queue refuses the id
+let albumShown = null; // the rendered album, kept so Back can show it again
+let albumTrail = []; // albums left by opening another from this view, for Back
 
 function openAlbum(url, fallbackTitle = "") {
   const browseId = String(url ?? "").split("/").pop();
@@ -2462,11 +2466,17 @@ function openAlbum(url, fallbackTitle = "") {
     el("album-pane").scrollTop = 0;
     return;
   }
+  if (activeTab !== "album") {
+    albumReturnTab = activeTab;
+    albumTrail = [];
+  } else if (albumShown) {
+    albumTrail.push({ url: albumOpenUrl, album: albumShown, scrollTop: el("album-pane").scrollTop });
+  }
   albumOpenUrl = url;
   albumBrowseId = browseId;
+  albumShown = null;
   albumPlaylistId = null;
   albumFailed = false;
-  if (activeTab !== "album") albumReturnTab = activeTab;
   // Nothing is named until the response lands - the shape goes up first and
   // the words arrive together. Titling the header (or the bar) early meant
   // the name sat next to "Loading album…" claiming to be loaded, and put it
@@ -2529,6 +2539,8 @@ function renderAlbum(msg) {
     noteInto(list, t("albumFailed"));
     return;
   }
+  albumShown = album;
+  el("album-head").hidden = false;
   el("album-title").textContent = album.title || t("album");
   el("album-name").textContent = album.title;
   el("album-artist").textContent = album.artist;
@@ -2539,12 +2551,18 @@ function renderAlbum(msg) {
   albumPlaylistId = album.playlistId;
   albumVideoIds = album.tracks.map((track) => track.videoId).filter(Boolean);
   setAlbumActionsEnabled(Boolean(albumPlaylistId));
-  if (!album.tracks.length) {
+  if (album.tracks.length) {
+    list.textContent = "";
+    for (const item of album.tracks) list.append(buildTrackRow(item, { number: item.index }));
+  } else {
     noteInto(list, t("albumEmpty"));
-    return;
   }
-  list.textContent = "";
-  for (const item of album.tracks) list.append(buildTrackRow(item, { number: item.index }));
+  const versions = album.otherVersions;
+  if (!versions) return;
+  const header = document.createElement("div");
+  header.className = "queue-subheader";
+  header.textContent = versions.title || t("otherVersions");
+  list.append(header, ...versions.albums.map(buildAlbumRow));
 }
 
 function setAlbumActionsEnabled(on) {
@@ -2583,8 +2601,17 @@ new IntersectionObserver(
 ).observe(el("album-name"));
 
 el("album-back").addEventListener("click", () => {
-  albumBrowseId = null;
-  switchTab(albumReturnTab);
+  const previous = albumTrail.pop();
+  if (!previous) {
+    albumBrowseId = null;
+    switchTab(albumReturnTab);
+    return;
+  }
+  albumOpenUrl = previous.url;
+  albumBrowseId = previous.album.browseId;
+  albumFailed = false;
+  renderAlbum({ browseId: albumBrowseId, album: previous.album });
+  el("album-pane").scrollTop = previous.scrollTop;
 });
 
 el("album-open").addEventListener("click", () => {
