@@ -1942,11 +1942,11 @@ function runSearch() {
     return;
   }
   if (!port) return;
-  searchNote(t("searching"));
   // The old query's pills would repaint stale results over the note.
   searchResultsData = null;
+  searchPending.clear();
   el("search-filters").hidden = true;
-  port.postMessage({ type: "search", query });
+  showSearchGroup();
 }
 
 el("search-input").addEventListener("input", () => {
@@ -1960,45 +1960,89 @@ el("search-input").addEventListener("keydown", (e) => {
   }
 });
 
-let searchResultsData = null; // {songs, videos} of the current query
+// Group -> rows for the query in the box; null = that request failed, a
+// missing group was not fetched yet. Songs and videos come in one request,
+// albums and playlists only once their pill is picked.
+let searchResultsData = null;
 let searchGroup = "songs";
+const searchPending = new Set();
+const LAZY_SEARCH_GROUPS = ["albums", "playlists"];
+
+function requestSearchGroup(group) {
+  const kind = LAZY_SEARCH_GROUPS.includes(group) ? group : undefined;
+  if (!port || searchPending.has(kind ?? "songs")) return;
+  searchPending.add(kind ?? "songs");
+  port.postMessage({ type: "search", query: el("search-input").value.trim(), kind });
+}
 
 function renderSearchResults(msg) {
   // Only render the response matching what's in the box right now.
   if (msg.query !== el("search-input").value.trim()) return;
-  searchResultsData = msg.results ?? null;
-  if (!msg.results) {
-    el("search-filters").hidden = true;
-    searchNote(t("searchFailed"));
-    return;
+  searchPending.delete(msg.kind ?? "songs");
+  searchResultsData ??= {};
+  if (msg.kind) {
+    searchResultsData[msg.kind] = msg.results ?? null;
+  } else {
+    searchResultsData.songs = msg.results?.songs ?? null;
+    searchResultsData.videos = msg.results?.videos ?? null;
+    // If the selected group came back empty, hop to the one with results.
+    const other = { songs: "videos", videos: "songs" }[searchGroup];
+    if (other && !msg.results?.[searchGroup]?.length && msg.results?.[other]?.length) {
+      searchGroup = other;
+    }
   }
-  if (!msg.results.songs.length && !msg.results.videos.length) {
-    el("search-filters").hidden = true;
-    searchNote(t("searchEmpty"));
-    return;
+  const shown = msg.kind ? [msg.kind] : ["songs", "videos"];
+  if (shown.includes(searchGroup)) showSearchGroup();
+  else updateSearchPills();
+}
+
+function updateSearchPills() {
+  el("search-filters").hidden = !searchResultsData;
+  for (const pill of document.querySelectorAll("#search-filters .pill")) {
+    const group = pill.dataset.group;
+    pill.classList.toggle("active", group === searchGroup);
+    pill.disabled = group !== searchGroup && searchResultsData?.[group]?.length === 0;
   }
-  // If the selected group came back empty, hop to the one with results.
-  if (!msg.results[searchGroup].length) {
-    searchGroup = msg.results.songs.length ? "songs" : "videos";
-  }
-  showSearchGroup();
 }
 
 function showSearchGroup() {
-  el("search-filters").hidden = false;
-  for (const pill of document.querySelectorAll("#search-filters .pill")) {
-    pill.classList.toggle("active", pill.dataset.group === searchGroup);
-    pill.disabled = !searchResultsData?.[pill.dataset.group]?.length;
+  updateSearchPills();
+  const rows = searchResultsData?.[searchGroup];
+  if (rows === undefined) {
+    searchNote(t("searching"));
+    requestSearchGroup(searchGroup);
+    return;
   }
+  if (rows === null) return searchNote(t("searchFailed"));
+  if (!rows.length) return searchNote(t("searchEmpty"));
   const list = el("search-results");
   list.textContent = "";
-  for (const item of searchResultsData[searchGroup]) list.append(buildTrackRow(item));
+  for (const item of rows) list.append(buildSearchRow(searchGroup, item));
   list.scrollTop = 0;
+}
+
+function buildSearchRow(group, item) {
+  if (group === "albums") {
+    return buildPlaylistRow(
+      { id: item.playlistId, title: item.title, subtitle: item.subtitle, thumb: item.thumb },
+      { onOpen: () => openAlbum(`browse/${item.browseId}`, item.title), openTitle: t("openAlbum") }
+    );
+  }
+  if (group === "playlists") {
+    const pl = { id: item.browseId, title: item.title, subtitle: item.subtitle, thumb: item.thumb };
+    return buildPlaylistRow(pl, { onOpen: () => openPlaylistFrom("search", pl) });
+  }
+  return buildTrackRow(item);
 }
 
 for (const pill of document.querySelectorAll("#search-filters .pill")) {
   pill.addEventListener("click", () => {
     searchGroup = pill.dataset.group;
+    // A failed group is fetched again; songs and videos fail together.
+    if (searchResultsData?.[searchGroup] === null) {
+      const groups = LAZY_SEARCH_GROUPS.includes(searchGroup) ? [searchGroup] : ["songs", "videos"];
+      for (const group of groups) delete searchResultsData[group];
+    }
     showSearchGroup();
   });
 }
@@ -2101,7 +2145,12 @@ function renderPlaylists(result, append = false) {
   if (playlistsNextToken) list.append(playlistsMore);
 }
 
-function buildPlaylistRow(pl) {
+// onOpen marks a search row (an album, someone else's playlist): it opens
+// elsewhere and stays out of the capture mode. An album that came without
+// its audio playlist has nothing to play, so it only opens.
+function buildPlaylistRow(pl, { onOpen = null, openTitle = t("openPlaylist") } = {}) {
+  const library = !onOpen;
+  const openRow = onOpen ?? (() => openPlaylist(pl));
   const row = document.createElement("div");
   row.className = "qrow has-actions";
   const thumb = document.createElement("div");
@@ -2133,13 +2182,13 @@ function buildPlaylistRow(pl) {
     send("playPlaylist", { playlistId: pl.id, shuffle: true });
     armQueueSwitch(null); // playlistStarted or the fallback switches
   });
-  actions.append(shuffle);
+  if (pl.id) actions.append(shuffle);
   row.append(actions);
 
   // Visible drill-in zone; the row itself plays (play-first model).
   const open = document.createElement("button");
   open.className = "pl-open";
-  open.title = t("openPlaylist");
+  open.title = openTitle;
   const chevSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const chevUse = document.createElementNS("http://www.w3.org/2000/svg", "use");
   chevUse.setAttribute("href", "#i-chevron-right");
@@ -2147,13 +2196,13 @@ function buildPlaylistRow(pl) {
   open.append(chevSvg);
   open.addEventListener("click", (e) => {
     e.stopPropagation();
-    openPlaylist(pl);
+    openRow();
   });
   row.append(open);
 
   row.addEventListener("click", () => {
     // Armed capture bar repurposes the click: file the song, don't play.
-    if (captureArmed) {
+    if (library && captureArmed) {
       if (requireSignIn("signInPlaylists")) return;
       if (!lastState?.videoId) {
         showToast(t("nothingToAdd"));
@@ -2167,6 +2216,7 @@ function buildPlaylistRow(pl) {
       });
       return; // stays armed - filing into several playlists in a row
     }
+    if (!pl.id) return openRow();
     send("playPlaylist", { playlistId: pl.id });
     armQueueSwitch(null); // playlistStarted or the fallback switches
   });
@@ -2238,7 +2288,18 @@ new IntersectionObserver(
   { root: el("playlists-pane"), rootMargin: "200px" }
 ).observe(playlistMore);
 
+// Set while the detail view was opened from another tab, which Back returns
+// to; picking a tab yourself drops it.
+let playlistReturnTab = null;
+
+function openPlaylistFrom(tab, pl) {
+  switchTab("playlists");
+  openPlaylist(pl);
+  playlistReturnTab = tab;
+}
+
 function openPlaylist(pl) {
+  playlistReturnTab = null;
   playlistDetailId = pl.id;
   playlistDetailTitle = pl.title;
   playlistNextToken = null;
@@ -2373,6 +2434,8 @@ el("playlist-back").addEventListener("click", () => {
   el("playlists-list").hidden = false;
   updateCaptureBar();
   el("playlists-pane").scrollTop = playlistsScrollTop;
+  if (playlistReturnTab) switchTab(playlistReturnTab);
+  playlistReturnTab = null;
 });
 
 // ---- album view ----
@@ -2823,7 +2886,10 @@ function switchTab(name) {
 }
 
 for (const tab of document.querySelectorAll(".tab")) {
-  tab.addEventListener("click", () => switchTab(tab.dataset.tab));
+  tab.addEventListener("click", () => {
+    playlistReturnTab = null;
+    switchTab(tab.dataset.tab);
+  });
 }
 
 async function connect() {

@@ -1163,8 +1163,8 @@ ext.runtime.onConnect.addListener((port) => {
         })
       );
     } else if (msg.type === "search") {
-      askBridgeAsync("search", { query: msg.query }, 8000).then((results) =>
-        port.postMessage({ type: "searchResults", query: msg.query, results })
+      askBridgeAsync("search", { query: msg.query, kind: msg.kind }, 8000).then((results) =>
+        port.postMessage({ type: "searchResults", query: msg.query, kind: msg.kind, results })
       );
 
     } else if (msg.type === "getHome") {

@@ -37,6 +37,7 @@
   "playlist": { "message": "Playlist" },
   "openInYtm": { "message": "Otevřít v YouTube Music" },
   "openPlaylist": { "message": "Otevřít playlist" },
+  "openAlbum": { "message": "Otevřít album" },
 
   "nothingPlaying": { "message": "Nic nehraje!" },
   "nothingPlayingSub": { "message": "Začněte hledáním nebo výběrem playlistu" },
@@ -122,9 +123,11 @@
   "sleepStop": { "message": "Zastavit časovač" },
   "sleepRange": { "message": "Nastavte časovač mezi 1 a $MAX$ minutami.", "placeholders": { "max": { "content": "$1" } } },
 
-  "searchPlaceholder": { "message": "Hledat skladby a videa…" },
+  "searchPlaceholder": { "message": "Hledat skladby, alba, playlisty…" },
   "searchSongs": { "message": "Skladby" },
   "searchVideos": { "message": "Videa" },
+  "searchAlbums": { "message": "Alba" },
+  "searchPlaylists": { "message": "Playlisty" },
   "searching": { "message": "Hledám…" },
   "searchFailed": { "message": "Hledání selhalo. Zkuste to znovu." },
   "searchEmpty": { "message": "Nic nenalezeno." },

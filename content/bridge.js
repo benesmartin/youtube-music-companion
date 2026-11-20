@@ -1374,10 +1374,14 @@
 
   // ---- search (internal search API, same row shape as history) ----
 
-  // Filter params as sent by YTM's own "Songs" / "Videos" chips.
+  // Filter params as sent by YTM's own chips. Only the head picks the type;
+  // YTM's tail reorders its chips per query, and this fixed one works for all.
   const SEARCH_FILTERS = {
     songs: "EgWKAQIIAWoMEA4QChADEAQQCRAF",
     videos: "EgWKAQIQAWoMEA4QChADEAQQCRAF",
+    albums: "EgWKAQIYAWoMEA4QChADEAQQCRAF",
+    featuredPlaylists: "EgeKAQQoADgBagwQDhAKEAMQBBAJEAU=",
+    communityPlaylists: "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU=",
   };
 
   async function searchFiltered(query, params) {
@@ -1404,6 +1408,61 @@
       ]);
       if (!songs && !videos) return null;
       return { songs: songs ?? [], videos: videos ?? [] };
+    } catch (err) {
+      return null;
+    }
+  }
+
+  // Album and playlist rows, in the shape of the Playlists tab's tiles. The
+  // row's thumbnail play button carries the audio playlist (OLAK5uy_ for an
+  // album), which is what Play needs - an album's browseId does not play.
+  function parseCollectionRow(entry, pageType) {
+    const r = entry?.musicResponsiveListItemRenderer;
+    const browse = r?.navigationEndpoint?.browseEndpoint;
+    const type =
+      browse?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+    if (!browse?.browseId || type !== pageType) return null;
+    const column = (i) => runsText(r.flexColumns?.[i]?.musicResponsiveListItemFlexColumnRenderer?.text);
+    const thumbs = r.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
+    const play =
+      r.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
+        ?.playNavigationEndpoint?.watchPlaylistEndpoint?.playlistId;
+    const title = column(0);
+    if (!title) return null;
+    return {
+      browseId: browse.browseId,
+      playlistId: play ?? (browse.browseId.startsWith("VL") ? browse.browseId.slice(2) : null),
+      title,
+      subtitle: column(1),
+      thumb: (thumbs.find((t) => t.width >= 120) ?? thumbs[thumbs.length - 1])?.url ?? "",
+    };
+  }
+
+  async function searchRows(query, params, pageType) {
+    const data = await innertubeRequest("search", { query, params });
+    if (!data) return null;
+    const shelves =
+      data?.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+        ?.sectionListRenderer?.contents ?? [];
+    return shelves
+      .flatMap((shelf) => shelf?.musicShelfRenderer?.contents ?? [])
+      .map((entry) => parseCollectionRow(entry, pageType))
+      .filter(Boolean);
+  }
+
+  async function searchCollections(query, kind) {
+    try {
+      if (kind === "albums") return await searchRows(query, SEARCH_FILTERS.albums, "MUSIC_PAGE_TYPE_ALBUM");
+      if (kind !== "playlists") return null;
+      const [featured, community] = await Promise.all([
+        searchRows(query, SEARCH_FILTERS.featuredPlaylists, "MUSIC_PAGE_TYPE_PLAYLIST"),
+        searchRows(query, SEARCH_FILTERS.communityPlaylists, "MUSIC_PAGE_TYPE_PLAYLIST"),
+      ]);
+      if (!featured && !community) return null;
+      const seen = new Set();
+      return [...(featured ?? []), ...(community ?? [])].filter(
+        (row) => !seen.has(row.browseId) && seen.add(row.browseId)
+      );
     } catch (err) {
       return null;
     }
@@ -1783,7 +1842,9 @@
       return;
     }
     if (command === "search") {
-      const result = await searchMusic(payload.query);
+      const result = payload.kind
+        ? await searchCollections(payload.query, payload.kind)
+        : await searchMusic(payload.query);
       window.postMessage(
         { source: FROM_BRIDGE, type: "response", requestId, result },
         window.location.origin

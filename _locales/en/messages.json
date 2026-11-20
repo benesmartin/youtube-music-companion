@@ -37,6 +37,7 @@
   "playlist": { "message": "Playlist" },
   "openInYtm": { "message": "Open in YouTube Music" },
   "openPlaylist": { "message": "Open playlist" },
+  "openAlbum": { "message": "Open album" },
 
   "nothingPlaying": { "message": "Nothing is playing!" },
   "nothingPlayingSub": { "message": "Search or pick a playlist to get going" },
@@ -121,9 +122,11 @@
   "sleepStop": { "message": "Stop timer" },
   "sleepRange": { "message": "Set a timer between 1 and $MAX$ minutes.", "placeholders": { "max": { "content": "$1" } } },
 
-  "searchPlaceholder": { "message": "Search songs and videos…" },
+  "searchPlaceholder": { "message": "Search songs, albums, playlists…" },
   "searchSongs": { "message": "Songs" },
   "searchVideos": { "message": "Videos" },
+  "searchAlbums": { "message": "Albums" },
+  "searchPlaylists": { "message": "Playlists" },
   "searching": { "message": "Searching…" },
   "searchFailed": { "message": "Search failed. Try again." },
   "searchEmpty": { "message": "Nothing found." },
