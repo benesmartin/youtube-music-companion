@@ -1911,6 +1911,12 @@ body.light #artwork-idle {
   background: var(--surface-2);
 }
 
+/* play next in flight: holds its slot under the playing row */
+.qrow.pending {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
 /* a drag attempt on an unmovable autoplay suggestion */
 .qrow.drag-refused,
 .qrow.drag-refused * {

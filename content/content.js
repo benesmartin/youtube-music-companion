@@ -624,12 +624,13 @@ function autoplayState() {
   return toggle.hasAttribute("checked") || toggle.getAttribute("aria-pressed") === "true";
 }
 
-async function pushQueue() {
+// settled: a play-next the popup shows as a loading row, now in this queue.
+async function pushQueue(settled) {
   if (ports.size === 0) return;
   const queue = await queueWithThumbs();
   const autoplay = autoplayState();
   for (const port of ports) {
-    port.postMessage({ type: "queue", queue, autoplay });
+    port.postMessage({ type: "queue", queue, autoplay, settled });
   }
 }
 
@@ -872,8 +873,8 @@ const commands = {
   },
   queueVideoNext(payload) {
     return askBridgeAsync("queueVideoNext", { videoId: payload.videoId }).then((ok) => {
-      if (!ok) notifyPorts("noticeQueueAddFailed");
-      setTimeout(pushQueue, 700);
+      if (!ok) notifyPorts("noticeQueueAddFailed", payload.pendingId);
+      setTimeout(() => pushQueue(payload.pendingId), 700);
       return ok;
     });
   },
@@ -894,10 +895,10 @@ const commands = {
         const videoId = Array.isArray(data) ? data[payload.index]?.videoId : null;
         if (videoId) {
           ok = (await askBridgeAsync("queueVideoNext", { videoId })) === true;
-          if (ok) setTimeout(pushQueue, 700);
         }
       }
-      if (!ok) notifyPorts("noticeMoveFailed");
+      if (ok) setTimeout(() => pushQueue(payload.pendingId), 700);
+      else notifyPorts("noticeMoveFailed", payload.pendingId);
       return ok;
     }),
   queueAddToQueue: (payload) =>
@@ -1035,9 +1036,9 @@ const ports = new Set();
 
 // Error toasts in any open popup - corrects the popup's optimistic toasts.
 // Notices travel as catalog keys; the popup renders them in its own locale.
-function notifyPorts(key) {
+function notifyPorts(key, settled) {
   for (const port of ports) {
-    port.postMessage({ type: "notice", key });
+    port.postMessage({ type: "notice", key, settled });
   }
 }
 

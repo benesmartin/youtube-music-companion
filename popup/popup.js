@@ -807,6 +807,34 @@ function appendRateButtons(actions, item) {
   }
 }
 
+// Play-next inserts in flight, newest first: each lands right under the
+// playing row and pushes the earlier ones down. The tab settles one with
+// the queue push that carries the real row, or with its failure notice.
+let pendingNext = [];
+
+function holdPlayNext(item) {
+  const id = crypto.randomUUID();
+  pendingNext.unshift({ id, item });
+  // A tab that reloads mid-insert never answers.
+  setTimeout(() => {
+    if (settlePlayNext(id)) renderQueue(lastQueue);
+  }, 15000);
+  if (lastQueue.length) renderQueue(lastQueue);
+  return id;
+}
+
+function settlePlayNext(id) {
+  const count = pendingNext.length;
+  pendingNext = pendingNext.filter((pending) => pending.id !== id);
+  return pendingNext.length !== count;
+}
+
+function pendingNextRow({ title, artist, thumb, duration }) {
+  const row = buildTrackRow({ title, artist, thumb, duration });
+  row.classList.add("pending", "loading");
+  return row;
+}
+
 function renderQueue(queue) {
   const list = el("queue-list");
   // A push mid-drag would destroy the dragged row; the post-drop push repaints.
@@ -896,7 +924,8 @@ function renderQueue(queue) {
         button.append(svg);
         button.addEventListener("click", (e) => {
           e.stopPropagation();
-          send(command, { index: item.index });
+          const pendingId = command === "queuePlayNext" ? holdPlayNext(item) : undefined;
+          send(command, { index: item.index, pendingId });
           // Removal shows itself; the others toast YTM's own wording.
           if (toast) showToast(toast, "success");
         });
@@ -958,7 +987,7 @@ function renderQueue(queue) {
     });
     row.addEventListener("dragend", () => {
       row.classList.remove("dragging");
-      const rows = [...list.querySelectorAll(".qrow")];
+      const rows = [...list.querySelectorAll(".qrow:not(.pending)")];
       const toIndex = rows.indexOf(row);
       const fromIndex = Number(row.dataset.qindex);
       if (toIndex !== -1 && toIndex !== fromIndex) {
@@ -967,6 +996,7 @@ function renderQueue(queue) {
     });
 
     list.append(row);
+    if (item.selected) list.append(...pendingNext.map((pending) => pendingNextRow(pending.item)));
   }
 
   list.classList.remove("loading-suggestions");
@@ -1653,7 +1683,7 @@ el("autoplay-toggle").addEventListener("click", () => {
 
 // Live drag preview: the dragged row follows the pointer through the list.
 // Autoplay rows are excluded - the real queue ends at the Autoplay header.
-function dragRowAfter(container, y, selector = ".qrow:not(.dragging):not(.automix)") {
+function dragRowAfter(container, y, selector = ".qrow:not(.dragging):not(.automix):not(.pending)") {
   const rows = [...container.querySelectorAll(selector)];
   let closest = { offset: -Infinity, element: null };
   for (const child of rows) {
@@ -1871,7 +1901,8 @@ function buildTrackRow(item, { onRemove, number } = {}) {
     ]) {
       if (settings[setting] === false) continue;
       actionButton(title, icon, () => {
-        send(command, { videoId: item.videoId });
+        const pendingId = command === "queueVideoNext" ? holdPlayNext(item) : undefined;
+        send(command, { videoId: item.videoId, pendingId });
         // Optimistic - the content script pushes an error toast if it fails.
         showToast(toast, "success");
       });
@@ -3107,6 +3138,7 @@ function tryTab(candidates, index) {
       el("autoplay-toggle").classList.remove("busy");
       updateAutoplayToggle(msg.autoplay);
       lastQueue = msg.queue; // for Copy queue
+      if (msg.settled) settlePlayNext(msg.settled);
       renderQueue(msg.queue);
       if (queueSwitchLoaded && msg.queue.some((item) => item.selected)) {
         doQueueSwitch();
@@ -3194,6 +3226,7 @@ function tryTab(candidates, index) {
     } else if (msg.type === "notice") {
       // Errors end whatever play was pending.
       setPendingPlay(null);
+      if (msg.settled && settlePlayNext(msg.settled)) renderQueue(lastQueue);
       showToast(t(msg.key));
     }
   });
