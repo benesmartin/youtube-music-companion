@@ -491,6 +491,12 @@ function placeToast() {
     ? sheet.offsetHeight
     : strip.offsetHeight && window.innerHeight - strip.getBoundingClientRect().top;
   el("toast").style.bottom = below ? `${below + 10}px` : "";
+  // A compact popup can be shorter than the sheet (the import panel): grow
+  // it, leaving a strip of backdrop above the sheet to click it away with.
+  document.body.style.minHeight = "";
+  if (!sheet.hidden && sheet.offsetHeight > document.body.offsetHeight) {
+    document.body.style.minHeight = `${sheet.offsetHeight + 16}px`;
+  }
 }
 
 function toggleMenu(open) {
