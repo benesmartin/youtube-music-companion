@@ -33,12 +33,13 @@
   from it, so you can pick something and let the algorithm run
 - **Albums**: click the album in the byline to see the whole record inside the
   popup - every track numbered, with play, play next, add to queue and radio
-  on each, plus play, shuffle, play next or add to queue for the whole album
+  on each, plus play, shuffle, play next or add to queue for the whole album.
+  Other versions of the record (deluxe, remaster) are listed underneath
 - **Queue**: see what's coming with artwork, jump to any track, play next
   or add to queue, remove, drag to reorder; toggleable autoplay suggestions
 - **History**: your real YouTube Music listening history, click to replay
-- **Search**: songs and videos - play, play next or add to queue straight
-  from results
+- **Search**: songs, videos, albums and playlists - play, play next or add
+  to queue straight from results; play, shuffle or open an album or playlist
 - **Start a radio from any song** in search, history, playlists or home -
   not just the one that's playing
 - **Like or dislike from any row**: thumbs on queue, history, search, home,
