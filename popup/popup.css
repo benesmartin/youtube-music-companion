@@ -2117,6 +2117,28 @@ body.hide-dislike .qactions button.rate[data-rating="DISLIKE"] {
   min-width: 0;
 }
 
+/* a release that added languages: the text hugs its flags */
+#rate-bar.languages #rate-text {
+  flex: none;
+}
+
+#rate-flags {
+  flex: 1;
+  display: flex;
+  gap: 5px;
+}
+
+.flag {
+  display: flex;
+}
+
+.flag svg {
+  width: 21px;
+  height: 14px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 20%, transparent);
+}
+
 #rate-go {
   flex: none;
   padding: 5px 12px;

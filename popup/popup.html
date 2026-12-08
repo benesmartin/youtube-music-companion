@@ -48,6 +48,11 @@
         <symbol id="i-chevrons-down-up" viewBox="0 0 24 24"><path d="m7 20 5-5 5 5"/> <path d="m7 4 5 5 5-5"/></symbol>
         <symbol id="i-chevrons-up-down" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/> <path d="m7 9 5-5 5 5"/></symbol>
         <symbol id="i-gear" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/> <circle cx="12" cy="12" r="3"/></symbol>
+        <symbol id="flag-es" viewBox="0 0 30 20"><path fill="#aa151b" d="M0 0h30v20H0z"/><path fill="#f1bf00" d="M0 5h30v10H0z"/></symbol>
+        <symbol id="flag-pt_BR" viewBox="0 0 30 20"><path fill="#009c3b" d="M0 0h30v20H0z"/><path fill="#ffdf00" d="M15 2.5 27.5 10 15 17.5 2.5 10z"/><circle cx="15" cy="10" r="4.4" fill="#002776"/><path fill="none" stroke="#fff" stroke-width=".9" d="M10.75 8.86A9 9 0 0 1 18.99 11.86"/></symbol>
+        <symbol id="flag-ja" viewBox="0 0 30 20"><path fill="#fff" d="M0 0h30v20H0z"/><circle cx="15" cy="10" r="6" fill="#bc002d"/></symbol>
+        <symbol id="flag-ko" viewBox="0 0 30 20"><path fill="#fff" d="M0 0h30v20H0z"/><g transform="translate(15 10) rotate(33.69)"><circle r="5" fill="#0047a0"/><path fill="#cd2e3a" d="M-5 0a5 5 0 0 1 10 0a2.5 2.5 0 0 0-5 0a2.5 2.5 0 0 1-5 0z"/><path stroke="#000" stroke-width=".8" d="M-10.8-2.5v5m1.25-5v5m1.25-5v5M7.9-2.5v5m1.25-5v5m1.25-5v5"/></g><path transform="translate(15 10) rotate(-33.69)" stroke="#000" stroke-width=".8" d="M-10.8-2.5v5m1.25-5v5m1.25-5v5M7.9-2.5v5m1.25-5v5m1.25-5v5"/></symbol>
+        <symbol id="flag-zh_TW" viewBox="0 0 30 20"><path fill="#fe0000" d="M0 0h30v20H0z"/><path fill="#000095" d="M0 0h15v10H0z"/><path fill="#fff" d="M7.50 1.25L8.02 3.07L9.38 1.75L8.91 3.59L10.75 3.12L9.43 4.48L11.25 5.00L9.43 5.52L10.75 6.88L8.91 6.41L9.38 8.25L8.02 6.93L7.50 8.75L6.98 6.93L5.63 8.25L6.09 6.41L4.25 6.88L5.57 5.52L3.75 5.00L5.57 4.48L4.25 3.12L6.09 3.59L5.62 1.75L6.98 3.07z"/><circle cx="7.5" cy="5" r="2.1" fill="#fff" stroke="#000095" stroke-width=".35"/></symbol>
       </defs>
     </svg>
 
@@ -285,6 +290,7 @@
            used for a while, never again once answered either way -->
       <div id="rate-bar" hidden>
         <span id="rate-text" data-i18n="rateText">Enjoying Companion? A rating helps others find it.</span>
+        <span id="rate-flags" hidden></span>
         <button id="rate-go" data-i18n="rateGo">Rate it</button>
         <button id="rate-dismiss" title="Not now" data-i18n-title="rateNotNow"><svg><use href="#i-x"/></svg></button>
       </div>

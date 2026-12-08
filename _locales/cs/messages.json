@@ -238,6 +238,8 @@
   "updateText": { "message": "Companion aktualizován na $VERSION$", "placeholders": { "version": { "content": "$1" } } },
   "updateGo": { "message": "Co je nového" },
   "updateDismiss": { "message": "Zavřít" },
+  "updateLanguages": { "message": "Nové jazyky" },
+  "updateChoose": { "message": "Vybrat" },
 
   "emptyTitle": { "message": "YouTube Music není otevřený" },
   "emptySub": { "message": "Otevřete ho v kartě a toto okno se stane vaším přehrávačem." },

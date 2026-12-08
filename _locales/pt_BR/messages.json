@@ -237,6 +237,8 @@
   "updateText": { "message": "O Companion foi atualizado para $VERSION$", "placeholders": { "version": { "content": "$1" } } },
   "updateGo": { "message": "Novidades" },
   "updateDismiss": { "message": "Dispensar" },
+  "updateLanguages": { "message": "Novos idiomas" },
+  "updateChoose": { "message": "Escolher" },
 
   "emptyTitle": { "message": "O YouTube Music não está aberto" },
   "emptySub": { "message": "Abra-o em uma guia e este pop-up vira o seu player." },

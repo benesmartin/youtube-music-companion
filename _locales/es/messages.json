@@ -237,6 +237,8 @@
   "updateText": { "message": "Companion se actualizó a $VERSION$", "placeholders": { "version": { "content": "$1" } } },
   "updateGo": { "message": "Novedades" },
   "updateDismiss": { "message": "Cerrar" },
+  "updateLanguages": { "message": "Nuevos idiomas" },
+  "updateChoose": { "message": "Elegir" },
 
   "emptyTitle": { "message": "YouTube Music no está abierto" },
   "emptySub": { "message": "Ábrelo en una pestaña y esta ventana será tu reproductor." },

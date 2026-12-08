@@ -231,6 +231,8 @@
   "updateText": { "message": "Companion が $VERSION$ に更新されました", "placeholders": { "version": { "content": "$1" } } },
   "updateGo": { "message": "新機能" },
   "updateDismiss": { "message": "閉じる" },
+  "updateLanguages": { "message": "新しい言語" },
+  "updateChoose": { "message": "選択" },
 
   "emptyTitle": { "message": "YouTube Music が開かれていません" },
   "emptySub": { "message": "タブで開くと、このポップアップがプレーヤーになります。" },

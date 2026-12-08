@@ -237,6 +237,8 @@
   "updateText": { "message": "Companion updated to $VERSION$", "placeholders": { "version": { "content": "$1" } } },
   "updateGo": { "message": "What’s new" },
   "updateDismiss": { "message": "Dismiss" },
+  "updateLanguages": { "message": "New languages" },
+  "updateChoose": { "message": "Choose" },
 
   "emptyTitle": { "message": "YouTube Music isn’t open" },
   "emptySub": { "message": "Open it in a tab and this popup becomes your player." },

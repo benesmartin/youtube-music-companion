@@ -231,6 +231,8 @@
   "updateText": { "message": "Companion이 $VERSION$ 버전으로 업데이트되었습니다", "placeholders": { "version": { "content": "$1" } } },
   "updateGo": { "message": "새로운 기능" },
   "updateDismiss": { "message": "닫기" },
+  "updateLanguages": { "message": "새로운 언어" },
+  "updateChoose": { "message": "선택" },
 
   "emptyTitle": { "message": "YouTube Music이 열려 있지 않습니다" },
   "emptySub": { "message": "탭에서 열면 이 팝업이 플레이어가 됩니다." },

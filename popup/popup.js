@@ -1511,6 +1511,14 @@ el("settings-open").addEventListener("click", () => {
   }
 });
 
+function openLanguageSettings() {
+  if (activeTab !== "settings") {
+    settingsReturnTab = activeTab;
+    switchTab("settings");
+  }
+  el("language-options").scrollIntoView({ block: "center" });
+}
+
 try {
   el("about-version").textContent = `v${ext.runtime.getManifest().version}`;
 } catch {
@@ -3297,6 +3305,23 @@ const RELEASES_URL = "https://github.com/benesmartin/youtube-music-companion/rel
 const featureOf = (version) => String(version).split(".").slice(0, 2).join(".");
 const UPDATE_MAX_SHOWS = 3;
 
+// Feature releases that shipped translations. Their notice shows the new
+// languages' flags and leads to the picker instead of the release notes.
+const NEW_LANGUAGES = { "1.7": ["es", "pt_BR", "ja", "ko", "zh_TW"] };
+const newLanguagesIn = (version) => NEW_LANGUAGES[featureOf(version)] ?? null;
+
+function flagIcon(code) {
+  const flag = document.createElement("span");
+  flag.className = "flag";
+  flag.title = LANGUAGES.find(([language]) => language === code)?.[1] ?? code;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#flag-${code}`);
+  svg.append(use);
+  flag.append(svg);
+  return flag;
+}
+
 // Pure, like rateEligible. seen: the last version whose notice was settled;
 // shows: how often the notice for shownFor has been put up unanswered.
 function updateNoticeDue(notice, version, existingUser) {
@@ -3325,10 +3350,19 @@ async function announceUpdate(existingUser) {
     return false;
   }
   updateAnnounced = true;
-  // Named after the feature release, which is also where the button leads: a
-  // patch on top of it has nothing of its own to announce.
-  el("rate-text").textContent = t("updateText", `${feature}.0`);
-  el("rate-go").textContent = t("updateGo");
+  const added = newLanguagesIn(version);
+  if (added) {
+    el("rate-text").textContent = t("updateLanguages");
+    el("rate-go").textContent = t("updateChoose");
+    el("rate-flags").replaceChildren(...added.map(flagIcon));
+    el("rate-flags").hidden = false;
+    el("rate-bar").classList.add("languages");
+  } else {
+    // Named after the feature release, which is also where the button leads: a
+    // patch on top of it has nothing of its own to announce.
+    el("rate-text").textContent = t("updateText", `${feature}.0`);
+    el("rate-go").textContent = t("updateGo");
+  }
   el("rate-dismiss").title = t("updateDismiss");
   el("rate-bar").hidden = false;
   return true;
@@ -3342,7 +3376,9 @@ async function answerUpdate(open) {
   } catch {
     // the bar is gone for this session either way
   }
-  if (open) ext.tabs.create({ url: `${RELEASES_URL}v${featureOf(version)}.0` });
+  if (!open) return;
+  if (newLanguagesIn(version)) openLanguageSettings();
+  else ext.tabs.create({ url: `${RELEASES_URL}v${featureOf(version)}.0` });
 }
 
 async function trackOpen() {

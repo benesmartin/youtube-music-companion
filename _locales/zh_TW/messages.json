@@ -231,6 +231,8 @@
   "updateText": { "message": "Companion 已更新至 $VERSION$", "placeholders": { "version": { "content": "$1" } } },
   "updateGo": { "message": "新功能" },
   "updateDismiss": { "message": "關閉" },
+  "updateLanguages": { "message": "新增語言" },
+  "updateChoose": { "message": "選擇" },
 
   "emptyTitle": { "message": "YouTube Music 尚未開啟" },
   "emptySub": { "message": "在分頁中開啟它,這個彈出式視窗就會變成你的播放器。" },
