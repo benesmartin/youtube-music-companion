@@ -886,22 +886,22 @@ const commands = {
       return ok;
     });
   },
-  queuePlayNext: (payload) =>
-    queueItemMenuAction(payload.index, QUEUE_MENU_ICONS.playNext).then(async (ok) => {
-      if (!ok) {
-        // The automix right-click menu sometimes never populates. Fall back
-        // to inserting a copy after the playing row via the store - the
-        // song still plays next, the suggestion row just stays put.
-        const data = await askBridgeAsync("getQueueData", {}, 2000);
-        const videoId = Array.isArray(data) ? data[payload.index]?.videoId : null;
-        if (videoId) {
-          ok = (await askBridgeAsync("queueVideoNext", { videoId })) === true;
-        }
-      }
-      if (ok) afterDelay(() => pushQueue(payload.pendingId), 700);
-      else notifyPorts("noticeMoveFailed", payload.pendingId);
-      return ok;
-    }),
+  // A suggestion's own "Play next" inserts a copy after the playing row and
+  // leaves the suggestion where it is, which is what the store insert does.
+  // Its right-click menu takes seconds to fill and in a hidden tab may never,
+  // so suggestions skip it; for other rows the insert stays the fallback.
+  queuePlayNext: async (payload) => {
+    const suggestion = queueItemElements()[payload.index]?.closest("#automix-contents") != null;
+    let ok = !suggestion && (await queueItemMenuAction(payload.index, QUEUE_MENU_ICONS.playNext));
+    if (!ok) {
+      const data = await askBridgeAsync("getQueueData", {}, 2000);
+      const videoId = Array.isArray(data) ? data[payload.index]?.videoId : null;
+      if (videoId) ok = (await askBridgeAsync("queueVideoNext", { videoId })) === true;
+    }
+    if (ok) afterDelay(() => pushQueue(payload.pendingId), 700);
+    else notifyPorts("noticeMoveFailed", payload.pendingId);
+    return ok;
+  },
   queueAddToQueue: (payload) =>
     queueItemMenuAction(payload.index, QUEUE_MENU_ICONS.addToQueue).then(async (ok) => {
       if (!ok) {
