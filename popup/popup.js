@@ -3241,6 +3241,13 @@ function tryTab(candidates, index) {
       setPendingPlay(null);
       if (msg.settled && settlePlayNext(msg.settled)) renderQueue(lastQueue);
       showToast(t(msg.key));
+    } else if (msg.type === "delay") {
+      // The tab's timers crawl while it is hidden and silent; this page's
+      // do not, so it keeps time for the tab's short waits.
+      const asked = port;
+      setTimeout(() => {
+        if (port === asked) asked.postMessage({ type: "delayed", id: msg.id });
+      }, msg.ms);
     }
   });
   port.postMessage({ type: "getQueue" });

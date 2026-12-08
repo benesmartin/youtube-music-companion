@@ -362,9 +362,9 @@ function readState() {
     libraryState = null;
     libraryAvailable = null;
     // Re-push the queue as YTM rebuilds it (can land late).
-    setTimeout(pushQueue, 500);
-    setTimeout(pushQueue, 1600);
-    setTimeout(pushQueue, 3500);
+    afterDelay(pushQueue, 500);
+    afterDelay(pushQueue, 1600);
+    afterDelay(pushQueue, 3500);
     // Warm the lyrics cache; the early try bails until duration settles.
     setTimeout(prefetchLyrics, 800);
     setTimeout(prefetchLyrics, 2500);
@@ -463,7 +463,7 @@ async function withHiddenMenu(worker) {
   try {
     menuButton.click();
     for (let attempt = 0; attempt < 20; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await sleep(100);
       const result = worker();
       if (result != null) return result;
     }
@@ -634,11 +634,12 @@ async function pushQueue(settled) {
   }
 }
 
-let queueThrottle = null;
+let queueThrottle = false;
 function pushQueueThrottled() {
   if (queueThrottle) return;
-  queueThrottle = setTimeout(() => {
-    queueThrottle = null;
+  queueThrottle = true;
+  afterDelay(() => {
+    queueThrottle = false;
     pushQueue();
   }, 800);
 }
@@ -697,7 +698,7 @@ async function queueItemMenuAction(index, iconSelector) {
     }
     // Menu contents are fetched per-row - slow networks need the long tail.
     for (let attempt = 0; attempt < 35; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await sleep(100);
       // Scope to the OPEN dropdown - stale menus linger and would match.
       const path = document.querySelector(
         `ytmusic-popup-container tp-yt-iron-dropdown:not([aria-hidden="true"]) ${iconSelector}`
@@ -710,11 +711,11 @@ async function queueItemMenuAction(index, iconSelector) {
     }
     return false;
   } finally {
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await sleep(200);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     document.body.click();
     setTimeout(() => veil.remove(), 250);
-    setTimeout(pushQueue, 700);
+    afterDelay(pushQueue, 700);
   }
 }
 
@@ -746,7 +747,7 @@ function queuePlaylist(command, payload) {
     // refuses (Liked Music); scrolling to the end is what makes one.
     if (!ok && payload.videoIds?.length) notifyPorts("noticeQueueUpFailed");
     else if (!ok) notifyPorts("noticeQueueUpScroll");
-    setTimeout(pushQueue, 700);
+    afterDelay(pushQueue, 700);
     return ok;
   });
 }
@@ -833,14 +834,14 @@ const commands = {
       // Tell popups directly - the queue-tab switch shouldn't wait out its
       // 3s fallback when the bridge already confirmed playback.
       for (const port of ports) port.postMessage({ type: "playlistStarted", ok });
-      setTimeout(pushQueue, 400);
+      afterDelay(pushQueue, 400);
       return ok;
     }),
   toggleAutoplay() {
     const toggle = document.querySelector("tp-yt-paper-toggle-button#automix");
     if (!toggle) return false;
     toggle.click();
-    setTimeout(pushQueue, 400);
+    afterDelay(pushQueue, 400);
     return true;
   },
   queueMove(payload) {
@@ -850,7 +851,7 @@ const commands = {
     }).then((ok) => {
       if (!ok) notifyPorts("noticeReorderAutoplay");
       // Re-push either way: confirms the new order or snaps the preview back.
-      setTimeout(pushQueue, 400);
+      afterDelay(pushQueue, 400);
       return ok;
     });
   },
@@ -874,14 +875,14 @@ const commands = {
   queueVideoNext(payload) {
     return askBridgeAsync("queueVideoNext", { videoId: payload.videoId }).then((ok) => {
       if (!ok) notifyPorts("noticeQueueAddFailed", payload.pendingId);
-      setTimeout(() => pushQueue(payload.pendingId), 700);
+      afterDelay(() => pushQueue(payload.pendingId), 700);
       return ok;
     });
   },
   queueVideoLast(payload) {
     return askBridgeAsync("queueVideoLast", { videoId: payload.videoId }).then((ok) => {
       if (!ok) notifyPorts("noticeQueueAddFailed");
-      setTimeout(pushQueue, 700);
+      afterDelay(pushQueue, 700);
       return ok;
     });
   },
@@ -897,7 +898,7 @@ const commands = {
           ok = (await askBridgeAsync("queueVideoNext", { videoId })) === true;
         }
       }
-      if (ok) setTimeout(() => pushQueue(payload.pendingId), 700);
+      if (ok) afterDelay(() => pushQueue(payload.pendingId), 700);
       else notifyPorts("noticeMoveFailed", payload.pendingId);
       return ok;
     }),
@@ -909,7 +910,7 @@ const commands = {
         const videoId = Array.isArray(data) ? data[payload.index]?.videoId : null;
         if (videoId) {
           ok = (await askBridgeAsync("queueVideoLast", { videoId })) === true;
-          if (ok) setTimeout(pushQueue, 700);
+          if (ok) afterDelay(pushQueue, 700);
         }
       }
       if (!ok) notifyPorts("noticeQueueAddFailed");
@@ -943,7 +944,7 @@ const commands = {
       for (const port of ports) {
         port.postMessage({ type: "queueImported", count, asked: payload.videoIds.length });
       }
-      setTimeout(pushQueue, 700);
+      afterDelay(pushQueue, 700);
       return count;
     }),
   queueRemove: (payload) =>
@@ -1034,6 +1035,23 @@ function runCommand(name, payload = {}) {
 
 const ports = new Set();
 
+// A hidden tab that is not playing has its timers stretched: to a second at
+// best, and in Firefox by many seconds once its timer budget is spent. Waits
+// that pace what a popup sees are timed by the popups as well, which are
+// never throttled; whichever clock fires first wins.
+let delayCount = 0;
+const delays = new Map();
+function afterDelay(fn, ms) {
+  const id = ++delayCount;
+  const run = () => {
+    if (delays.delete(id)) fn();
+  };
+  delays.set(id, run);
+  setTimeout(run, ms);
+  for (const port of ports) port.postMessage({ type: "delay", id, ms });
+}
+const sleep = (ms) => new Promise((resolve) => afterDelay(resolve, ms));
+
 // Error toasts in any open popup - corrects the popup's optimistic toasts.
 // Notices travel as catalog keys; the popup renders them in its own locale.
 function notifyPorts(key, settled) {
@@ -1092,11 +1110,12 @@ function broadcast() {
   }
 }
 
-let throttleTimer = null;
+let broadcastThrottle = false;
 function broadcastThrottled() {
-  if (throttleTimer) return;
-  throttleTimer = setTimeout(() => {
-    throttleTimer = null;
+  if (broadcastThrottle) return;
+  broadcastThrottle = true;
+  afterDelay(() => {
+    broadcastThrottle = false;
     broadcast();
   }, 500);
 }
@@ -1109,7 +1128,9 @@ ext.runtime.onConnect.addListener((port) => {
     if (msg.type === "command") {
       runCommand(msg.command, msg.payload);
       // Reflect the result quickly; button clicks need a beat to apply.
-      setTimeout(broadcast, 150);
+      afterDelay(broadcast, 150);
+    } else if (msg.type === "delayed") {
+      delays.get(msg.id)?.();
     } else if (msg.type === "getQueue") {
       queueWithThumbs().then((queue) =>
         port.postMessage({ type: "queue", queue, autoplay: autoplayState() })
