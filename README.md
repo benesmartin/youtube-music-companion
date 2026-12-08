@@ -128,8 +128,9 @@ lrclib.net - and nothing else, nowhere else.
 ## Translations
 
 The popup follows your browser's language, and Settings has a Language
-picker to override it. English, Czech and Traditional Chinese ship today;
-everything else falls back to English. Shelf titles on the Home tab and playlist details come from
+picker to override it. English, Czech, Spanish, Brazilian Portuguese,
+Japanese, Korean and Traditional Chinese ship today; everything else falls
+back to English. Shelf titles on the Home tab and playlist details come from
 YouTube Music itself, so they follow your YTM account language instead.
 
 To add a language: copy `_locales/en/messages.json` to
