@@ -16,6 +16,7 @@ const LANGUAGES = [
   ["system", ""], // label comes from the catalog; the rest are native names
   ["en", "English"],
   ["cs", "Čeština"],
+  ["zh_TW", "繁體中文"],
 ];
 let overrideCatalog = null;
 try {
