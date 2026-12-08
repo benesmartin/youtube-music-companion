@@ -369,6 +369,16 @@ ext.runtime.onInstalled.addListener(({ reason }) => {
   if (reason === "install" || reason === "update") attachToOpenTabs().catch(() => {});
 });
 
+// The browser opens this page after the extension is removed. It carries the
+// version only; the browser throws on a URL it will not accept.
+try {
+  ext.runtime.setUninstallURL(
+    `https://ytmc.benesmartin.cz/uninstalled/?v=${encodeURIComponent(ext.runtime.getManifest().version)}`,
+  );
+} catch {
+  // No uninstall page then; nothing else depends on it.
+}
+
 // On (re)start, ask the content script for the real state instead of
 // assuming disconnected.
 (async () => {
