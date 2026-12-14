@@ -1236,14 +1236,20 @@ async function loadSettings() {
       // the memo listener fills it in
     }
   }
+  let storedCommentsEnabled;
   try {
-    lyricsEnabled = Boolean((await ext.storage.local.get("lyricsEnabled")).lyricsEnabled);
+    const stored = await ext.storage.local.get(["lyricsEnabled", "commentsEnabled"]);
+    lyricsEnabled = Boolean(stored.lyricsEnabled);
+    storedCommentsEnabled = stored.commentsEnabled;
   } catch {
     lyricsEnabled = false;
   }
   el("set-lyrics").classList.toggle("on", lyricsEnabled);
   applySettings();
   updateLyricsTab();
+  setCommentsEnabled(commentsEnabled ?? (storedCommentsEnabled !== false));
+  keepOneTabVisible();
+  commentsSwitch.disabled = false;
   // The markup starts on Queue; open on the chosen tab instead. Only from
   // the untouched start - a click that already landed wins.
   if (activeTab === "queue" && homeTab() !== "queue") switchTab(homeTab());
@@ -1310,8 +1316,8 @@ for (const [code, native] of LANGUAGES) {
 
 // ---- tab order, hidden tabs, default tab ----
 // Order is an array of tab ids; the strip is re-sorted in place, so the tabs
-// keep their listeners. Hidden ids are a second array; lyrics is hidden by
-// its own opt-in as well. The default tab is whichever opens with the popup.
+// keep their listeners. Hidden ids are a second array. Lyrics and comments
+// also have feature switches. The default tab opens with the popup.
 const TAB_IDS = DEFAULT_SETTINGS.tabOrder;
 
 // Pure: unknown ids and repeats drop out, tabs missing from a stored order
@@ -1323,9 +1329,14 @@ function normalizeTabOrder(order) {
   return [...known, ...TAB_IDS.filter((id) => !known.includes(id))];
 }
 
+function tabEnabled(id) {
+  if (id === "lyrics") return Boolean(lyricsEnabled);
+  if (id === "comments") return commentsEnabled === true;
+  return true;
+}
+
 function tabVisible(id) {
-  if (id === "lyrics" && !lyricsEnabled) return false;
-  return !settings.hiddenTabs.includes(id);
+  return tabEnabled(id) && !settings.hiddenTabs.includes(id);
 }
 
 function visibleTabs() {
@@ -1348,6 +1359,14 @@ function applyTabOrder() {
     tab.hidden = !tabVisible(id);
     strip.insertBefore(tab, el("autoplay-toggle"));
   }
+}
+
+function keepOneTabVisible() {
+  if (visibleTabs().length) return;
+  const first = settings.tabOrder.find(tabEnabled);
+  settings.hiddenTabs = settings.hiddenTabs.filter((id) => id !== first);
+  settings.defaultTab = first;
+  saveSettings();
 }
 
 function setTabOrder(order) {
@@ -1422,8 +1441,7 @@ function renderTabOrder() {
     show.setAttribute("role", "switch");
     show.classList.toggle("on", visible);
     show.title = t("tabShow");
-    // The last visible tab stays; lyrics is governed by its own opt-in.
-    show.disabled = (visible && visibleTabs().length === 1) || (id === "lyrics" && !lyricsEnabled);
+    show.disabled = !tabEnabled(id) || (visible && visibleTabs().length === 1);
     show.addEventListener("click", () => setTabHidden(id, visible));
     row.append(pick, show);
     for (const [icon, delta, title] of [
@@ -2733,7 +2751,43 @@ el("album-open").addEventListener("click", () => {
 
 // ---- comments ----
 
+const commentsSwitch = el("set-comments");
+let commentsEnabled = null;
 let commentsTrack = null;
+
+function setCommentsEnabled(enabled) {
+  if (commentsEnabled === enabled) return;
+  commentsEnabled = enabled;
+  commentsSwitch.classList.toggle("on", enabled);
+  commentsSwitch.setAttribute("aria-checked", String(enabled));
+  applyTabOrder();
+  keepOneTabVisible();
+  renderTabOrder();
+  if (!enabled) {
+    commentsTrack = null;
+    el("comments-list").replaceChildren();
+    if (activeTab === "comments") switchTab(homeTab());
+  }
+}
+
+commentsSwitch.addEventListener("click", async () => {
+  const enabled = !commentsEnabled;
+  commentsSwitch.disabled = true;
+  try {
+    await ext.storage.local.set({ commentsEnabled: enabled });
+  } catch {
+    // Use the new preference for this session if storage is unavailable.
+  } finally {
+    setCommentsEnabled(enabled);
+    commentsSwitch.disabled = false;
+  }
+});
+
+ext.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.commentsEnabled) {
+    setCommentsEnabled(changes.commentsEnabled.newValue !== false);
+  }
+});
 
 function buildComment(comment, track) {
   const entry = document.createElement("article");
@@ -2797,6 +2851,7 @@ function addCommentsPage(list, track, continuation = null, autoLoad = false, see
   list.append(footer);
 
   async function loadPage() {
+    if (commentsTrack !== track || !commentsEnabled) return;
     button.hidden = true;
     note.hidden = false;
     note.textContent = t("commentsLoading");
@@ -2839,6 +2894,7 @@ function addCommentsPage(list, track, continuation = null, autoLoad = false, see
 }
 
 function renderComments() {
+  if (!commentsEnabled) return;
   const videoId = lastState?.videoId || null;
   if (commentsTrack?.videoId === videoId && commentsTrack.tabId === currentTabId) return;
   const track = { videoId, tabId: currentTabId };
@@ -2907,14 +2963,7 @@ function renderLyricsOptIn() {
 function setLyricsEnabled(value) {
   lyricsEnabled = value;
   el("set-lyrics").classList.toggle("on", value);
-  // Lyrics was the last visible tab: the strip must keep one, so the first
-  // tab in order comes back and takes the default, as the Show switches do.
-  if (!value && !visibleTabs().length) {
-    const first = settings.tabOrder.find((id) => id !== "lyrics");
-    settings.hiddenTabs = settings.hiddenTabs.filter((id) => id !== first);
-    settings.defaultTab = first;
-    saveSettings();
-  }
+  if (!value) keepOneTabVisible();
   updateLyricsTab();
   try {
     ext.storage.local.set({ lyricsEnabled: value });

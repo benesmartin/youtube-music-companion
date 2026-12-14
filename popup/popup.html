@@ -109,7 +109,7 @@
         <div class="tab" data-tab="search" data-i18n="tabSearch">Search</div>
         <div class="tab" data-tab="playlists" data-i18n="tabPlaylists">Playlists</div>
         <div class="tab" data-tab="home" data-i18n="tabHome">Home</div>
-        <button class="tab" type="button" id="comments-tab" data-tab="comments" data-i18n="tabComments" aria-controls="comments-pane" aria-pressed="false">Comments</button>
+        <button class="tab" type="button" id="comments-tab" data-tab="comments" data-i18n="tabComments" aria-controls="comments-pane" aria-pressed="false" hidden>Comments</button>
         <button id="autoplay-toggle" title="Autoplay" data-i18n-title="autoplay" hidden><svg><use href="#i-infinity"/></svg></button>
         <button id="settings-open" title="Settings" data-i18n-title="settings"><svg><use href="#i-gear"/></svg></button>
       </div>
@@ -207,6 +207,12 @@
               <button data-size="m">M</button>
               <button data-size="l">L</button>
             </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name" id="comments-setting-label" data-i18n="tabComments">Comments</div>
+            </div>
+            <button class="switch" type="button" id="set-comments" role="switch" aria-labelledby="comments-setting-label" aria-checked="false" disabled></button>
           </div>
           <div class="setting-row">
             <div class="setting-text">
