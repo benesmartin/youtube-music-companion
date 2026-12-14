@@ -109,6 +109,7 @@
         <div class="tab" data-tab="search" data-i18n="tabSearch">Search</div>
         <div class="tab" data-tab="playlists" data-i18n="tabPlaylists">Playlists</div>
         <div class="tab" data-tab="home" data-i18n="tabHome">Home</div>
+        <button class="tab" type="button" id="comments-tab" data-tab="comments" data-i18n="tabComments" aria-controls="comments-pane" aria-pressed="false">Comments</button>
         <button id="autoplay-toggle" title="Autoplay" data-i18n-title="autoplay" hidden><svg><use href="#i-infinity"/></svg></button>
         <button id="settings-open" title="Settings" data-i18n-title="settings"><svg><use href="#i-gear"/></svg></button>
       </div>
@@ -116,6 +117,15 @@
       <div id="history-list" hidden></div>
       <div id="home-list" hidden></div>
       <div id="lyrics-pane" hidden></div>
+      <section id="comments-pane" aria-labelledby="comments-tab" hidden>
+        <div class="comments-bar">
+          <button type="button" id="comments-open" hidden>
+            <span data-i18n="openInYtm">Open in YouTube Music</span>
+            <svg aria-hidden="true"><use href="#i-external"/></svg>
+          </button>
+        </div>
+        <div id="comments-list"></div>
+      </section>
       <div id="search-pane" hidden>
         <div id="search-box">
           <svg><use href="#i-search"/></svg>
@@ -129,8 +139,8 @@
         </div>
         <div id="search-results"></div>
       </div>
-      <!-- Opened from the album name in the byline; not a tab (the strip is
-           full at six) - it takes over the pane area and returns on back. -->
+      <!-- Opened from the album name in the byline. It replaces the pane area
+           and returns to the previous view on back. -->
       <div id="album-pane" hidden>
         <div id="album-bar">
           <button id="album-back">

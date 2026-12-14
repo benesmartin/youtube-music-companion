@@ -190,6 +190,7 @@ function renderIdle() {
   el("copy-info").disabled = true;
   updateCaptureBar();
   if (activeTab === "lyrics") renderLyrics();
+  if (activeTab === "comments") renderComments();
 }
 
 el("ad-skip").addEventListener("click", () => focusYtmTab());
@@ -302,6 +303,7 @@ function render(state) {
     if (lyricsTrackKey(state) !== lyricsRenderKey) renderLyrics();
     else updateLyricsHighlight(state.position);
   }
+  if (activeTab === "comments") renderComments();
   el("album").classList.toggle("link", Boolean(state.albumUrl));
   el("radio").disabled = !state.videoId;
   el("copy-link").disabled = !state.videoId;
@@ -1093,7 +1095,7 @@ const DEFAULT_SETTINGS = {
   rowPlayNext: true,
   rowAddToQueue: true,
   rowRadio: true,
-  tabOrder: ["queue", "history", "lyrics", "search", "playlists", "home"],
+  tabOrder: ["queue", "history", "lyrics", "search", "playlists", "home", "comments"],
   hiddenTabs: [],
   defaultTab: "queue",
   language: "system", // "system" or a LANGUAGES code
@@ -1251,7 +1253,7 @@ async function loadSettings() {
   const cacheStale =
     (overrideCatalog?.lang ?? "system") !== settings.language ||
     (overrideCatalog &&
-      (overrideCatalog.version !== ext.runtime.getManifest().version || !overrideCatalog.messages?.lyricsUntimed));
+      (overrideCatalog.version !== ext.runtime.getManifest().version || !overrideCatalog.messages?.tabComments));
   if (cacheStale) applyLanguage(settings.language);
   try {
     if (sessionStorage.getItem("reopenSettings")) {
@@ -2729,6 +2731,128 @@ el("album-open").addEventListener("click", () => {
   focusYtmTab();
 });
 
+// ---- comments ----
+
+let commentsTrack = null;
+
+function buildComment(comment, track) {
+  const entry = document.createElement("article");
+  entry.className = "comment-entry";
+  const meta = document.createElement("div");
+  meta.className = "comment-meta";
+  if (comment.author) {
+    const author = document.createElement("strong");
+    author.textContent = comment.author;
+    meta.append(author);
+  }
+  const published = document.createElement("span");
+  published.textContent = comment.published;
+  meta.append(published);
+  const text = document.createElement("p");
+  text.className = "comment-text";
+  text.dir = "auto";
+  text.textContent = comment.text;
+  entry.append(meta, text);
+
+  if (comment.likes) {
+    const likes = document.createElement("div");
+    likes.className = "comment-likes";
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "#i-thumb-up");
+    icon.append(use);
+    likes.append(icon, comment.likes);
+    likes.setAttribute("aria-label", `${t("like")} ${comment.likes}`);
+    entry.append(likes);
+  }
+
+  if (comment.replyToken) {
+    const details = document.createElement("details");
+    details.className = "comment-replies";
+    const summary = document.createElement("summary");
+    summary.textContent = comment.replyLabel || t("commentsReplies");
+    const replies = document.createElement("div");
+    details.append(summary, replies);
+    details.addEventListener("toggle", () => {
+      if (details.open && !replies.hasChildNodes()) {
+        addCommentsPage(replies, track, comment.replyToken, true);
+      }
+    });
+    entry.append(details);
+  }
+  return entry;
+}
+
+function addCommentsPage(list, track, continuation = null, autoLoad = false, seen = new Set()) {
+  const footer = document.createElement("div");
+  footer.className = "comments-footer";
+  const note = document.createElement("span");
+  note.setAttribute("role", "status");
+  note.hidden = true;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = t("commentsMore");
+  footer.append(note, button);
+  list.append(footer);
+
+  async function loadPage() {
+    button.hidden = true;
+    note.hidden = false;
+    note.textContent = t("commentsLoading");
+    let result = null;
+    try {
+      result = await ext.tabs.sendMessage(track.tabId, {
+        type: "getYtmComments",
+        videoId: track.videoId,
+        continuation,
+      });
+    } catch {
+      // The tab reloaded or the page bridge didn't answer.
+    }
+    if (commentsTrack !== track || !list.isConnected) return;
+    if (!result) {
+      note.textContent = t("commentsFailed");
+      button.textContent = t("commentsRetry");
+      button.hidden = false;
+      return;
+    }
+    if (result.unavailable) {
+      note.textContent = t("commentsUnavailable");
+      return;
+    }
+    for (const comment of result.comments) {
+      if (seen.has(comment.id)) continue;
+      seen.add(comment.id);
+      list.insertBefore(buildComment(comment, track), footer);
+    }
+    footer.remove();
+    if (result.continuation && result.continuation !== continuation) {
+      addCommentsPage(list, track, result.continuation, false, seen);
+    } else if (!seen.size) {
+      noteInto(list, t("commentsEmpty"));
+    }
+  }
+
+  button.addEventListener("click", loadPage);
+  if (autoLoad) loadPage();
+}
+
+function renderComments() {
+  const videoId = lastState?.videoId || null;
+  if (commentsTrack?.videoId === videoId && commentsTrack.tabId === currentTabId) return;
+  const track = { videoId, tabId: currentTabId };
+  commentsTrack = track;
+  const list = el("comments-list");
+  list.replaceChildren();
+  el("comments-pane").scrollTop = 0;
+  el("comments-open").hidden = !videoId;
+  if (videoId) addCommentsPage(list, track, null, true);
+  else noteInto(list, t("commentsNothingPlaying"));
+}
+
+el("comments-open").addEventListener("click", () => focusYtmTab());
+
 // ---- lyrics ----
 // Opt-in (sends title/artist to lrclib.net), official songs only.
 
@@ -3024,6 +3148,8 @@ function switchTab(name) {
   el("history-list").hidden = name !== "history";
   el("home-list").hidden = name !== "home";
   el("lyrics-pane").hidden = name !== "lyrics";
+  el("comments-pane").hidden = name !== "comments";
+  el("comments-tab").setAttribute("aria-pressed", String(name === "comments"));
   el("search-pane").hidden = name !== "search";
   el("playlists-pane").hidden = name !== "playlists";
   el("album-pane").hidden = name !== "album";
@@ -3033,6 +3159,7 @@ function switchTab(name) {
   if (name === "history") requestHistory();
   if (name === "home") requestHome();
   if (name === "lyrics") renderLyrics();
+  if (name === "comments") renderComments();
   if (name === "search") el("search-input").focus();
   if (name === "playlists") requestPlaylists();
   if (name === "settings") renderShortcuts();
@@ -3353,6 +3480,7 @@ function tryTab(candidates, index) {
       lastState = null;
       adState = null;
       if (activeTab === "lyrics") renderLyrics();
+      if (activeTab === "comments") renderComments();
       connect();
     } else tryTab(candidates, index + 1);
   });

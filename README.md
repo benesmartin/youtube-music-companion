@@ -56,6 +56,8 @@
   from that point. The opt-in Lyrics tab uses YouTube Music and can look up
   missing lyrics or timestamps on [LRCLIB](https://lrclib.net). Songs with
   untimed lyrics still show the text. Available for official songs.
+- **Comments**: read comments and replies for the current track in the
+  Comments tab when YouTube Music provides them.
 - **Sleep timer** with presets and custom minutes - a live countdown sits
   on the album art while it runs
 - **Themes**: dark, light, or follow the system, with eight accent colors

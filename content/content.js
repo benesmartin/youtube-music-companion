@@ -1243,6 +1243,9 @@ ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   } else if (msg.type === "getYtmLyrics") {
     askBridgeAsync("getLyrics", { videoId: msg.videoId }).then(sendResponse);
     return true;
+  } else if (msg.type === "getYtmComments") {
+    askBridgeAsync("getComments", { videoId: msg.videoId, continuation: msg.continuation }, 10000).then(sendResponse);
+    return true;
   }
   return false;
 });

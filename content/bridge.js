@@ -1255,6 +1255,12 @@
 
   const runsText = (text) => (text?.runs ?? []).map((run) => run.text).join("");
 
+  function musicWatchTabs(data) {
+    const tabs = data?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
+      ?.watchNextTabbedResultsRenderer?.tabs ?? [];
+    return tabs.map((entry) => entry.tabRenderer).filter(Boolean);
+  }
+
   // Tile subtitles read "Song • Artist" / "Channel • 69K views", all
   // localized: prefer the linked runs (artist and channel pages), else drop
   // the leading type word.
@@ -1745,13 +1751,9 @@
     try {
       if (!videoId) return null;
       const next = await innertubeRequest("next", { videoId });
-      const tabs =
-        next?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
-          ?.watchNextTabbedResultsRenderer?.tabs ?? [];
+      const tabs = musicWatchTabs(next);
       if (!tabs.length) return null;
-      const tab = tabs
-        .map((entry) => entry.tabRenderer)
-        .find((renderer) => renderer?.endpoint?.browseEndpoint?.browseId?.startsWith("MPLYt"));
+      const tab = tabs.find((renderer) => renderer.endpoint?.browseEndpoint?.browseId?.startsWith("MPLYt"));
       if (!tab || tab.unselectable) return { lyrics: "", source: "" };
       const { browseId } = tab.endpoint.browseEndpoint;
       const web = cfgGet("INNERTUBE_CONTEXT");
@@ -1768,6 +1770,73 @@
       // The current session or client version can affect the mobile reply.
       return readLyricsBrowse(await innertubeRequest("browse", { browseId }));
     } catch (err) {
+      return null;
+    }
+  }
+
+  // Comments and replies come back from the watch endpoint. The renderer
+  // orders them, while the comment text and metadata live in the entities.
+  function commentContinuation(items = []) {
+    return items.findLast((item) => item?.continuationItemRenderer)?.continuationItemRenderer
+      ?.continuationEndpoint?.continuationCommand?.token ?? null;
+  }
+
+  function readComments(data) {
+    if (!data) return null;
+    const actions = [
+      ...(data.onResponseReceivedEndpoints ?? []),
+      ...(data.onResponseReceivedActions ?? []),
+    ];
+    const rows = actions.flatMap((action) =>
+      (action.reloadContinuationItemsCommand ?? action.appendContinuationItemsAction)?.continuationItems ?? []
+    );
+    if (!rows.length) return null;
+    const entities = new Map();
+    for (const mutation of data.frameworkUpdates?.entityBatchUpdate?.mutations ?? []) {
+      const entity = mutation.payload?.commentEntityPayload;
+      if (entity) entities.set(mutation.entityKey, entity);
+    }
+    const comments = [];
+    for (const row of rows) {
+      const thread = row.commentThreadRenderer;
+      const renderer = thread?.commentViewModel ?? row.commentViewModel;
+      const view = renderer?.commentViewModel ?? renderer;
+      const entity = entities.get(view?.commentKey);
+      const classic = thread?.comment?.commentRenderer ?? row.commentRenderer;
+      const id = entity?.properties?.commentId ?? view?.commentId ?? classic?.commentId;
+      const text = entity?.properties?.content?.content ?? runsText(classic?.contentText);
+      if (!id || typeof text !== "string" || !text.trim()) continue;
+      const replies = thread?.replies?.commentRepliesRenderer;
+      comments.push({
+        id,
+        text,
+        author: entity?.author?.displayName || runsText(classic?.authorText) || classic?.authorText?.simpleText || "",
+        published: entity?.properties?.publishedTime || runsText(classic?.publishedTimeText),
+        likes: entity?.toolbar?.likeCountNotliked || runsText(classic?.voteCount) || classic?.voteCount?.simpleText || "",
+        replyLabel: runsText(replies?.viewReplies?.buttonRenderer?.text),
+        replyToken: commentContinuation(replies?.subThreads ?? replies?.contents),
+      });
+    }
+    return { comments, continuation: commentContinuation(rows) };
+  }
+
+  async function getComments(videoId, continuation) {
+    try {
+      if (!continuation) {
+        if (!videoId) return null;
+        const tabs = musicWatchTabs(await innertubeRequest("next", { videoId }));
+        if (!tabs.length) return null;
+        // The localized tab title can change, but comments are the watch
+        // tab whose content reloads through a section-list continuation.
+        for (const tab of tabs) {
+          const entries = tab.content?.sectionListRenderer?.continuations ?? [];
+          continuation = entries.find((entry) => entry.reloadContinuationData)?.reloadContinuationData?.continuation;
+          if (continuation) break;
+        }
+        if (!continuation) return { unavailable: true };
+      }
+      return readComments(await innertubeRequest("next", { continuation }));
+    } catch {
       return null;
     }
   }
@@ -1923,6 +1992,7 @@
       command === "getPlaylistTracks" ||
       command === "getAlbum" ||
       command === "getLyrics" ||
+      command === "getComments" ||
       command === "playPlaylist" ||
       command === "addToPlaylist" ||
       command === "removeFromPlaylist"
@@ -1932,6 +2002,7 @@
         getPlaylistTracks: () => getPlaylistTracks(payload.browseId, payload.continuation),
         getAlbum: () => getAlbum(payload.browseId),
         getLyrics: () => getLyrics(payload.videoId),
+        getComments: () => getComments(payload.videoId, payload.continuation),
         playPlaylist: () => {
           userPlays++;
           return playPlaylist(payload.playlistId, payload.shuffle);
