@@ -208,6 +208,7 @@ function showPendingTrack(item) {
   // - expiring mid-reload used to flash the "nothing playing" idle view.
   pendingTrackTimer = setTimeout(() => {
     pendingTrackHold = null;
+    if (activeTab === "lyrics") renderLyrics();
   }, 12000);
   if (activeTab === "lyrics") renderLyrics();
   el("title").textContent = item.title;
