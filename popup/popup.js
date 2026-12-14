@@ -1095,7 +1095,8 @@ const DEFAULT_SETTINGS = {
   rowPlayNext: true,
   rowAddToQueue: true,
   rowRadio: true,
-  tabOrder: ["queue", "history", "lyrics", "search", "playlists", "home", "comments"],
+  tabOrder: ["queue", "history", "lyrics", "comments", "search", "playlists", "home"],
+  tabOrderVersion: 2,
   hiddenTabs: [],
   defaultTab: "queue",
   language: "system", // "system" or a LANGUAGES code
@@ -1218,7 +1219,14 @@ function saveSettings() {
 
 async function loadSettings() {
   try {
-    settings = { ...DEFAULT_SETTINGS, ...(await ext.storage.local.get("settings")).settings };
+    const { settings: stored } = await ext.storage.local.get("settings");
+    settings = { ...DEFAULT_SETTINGS, ...stored };
+    // Update the previous default once. Subsequent saves retain user choices
+    // even if they deliberately move Comments to the end.
+    if (stored?.tabOrderVersion === undefined &&
+      Array.isArray(stored?.tabOrder) && stored.tabOrder.join() === PREVIOUS_DEFAULT_TAB_ORDER) {
+      settings.tabOrder = [...TAB_IDS];
+    }
   } catch {
     // defaults stand
   }
@@ -1319,14 +1327,17 @@ for (const [code, native] of LANGUAGES) {
 // keep their listeners. Hidden ids are a second array. Lyrics and comments
 // also have feature switches. The default tab opens with the popup.
 const TAB_IDS = DEFAULT_SETTINGS.tabOrder;
+const PREVIOUS_DEFAULT_TAB_ORDER = "queue,history,lyrics,search,playlists,home,comments";
 
 // Pure: unknown ids and repeats drop out, tabs missing from a stored order
-// (a future tab, a hand-edited value) go to the end in default order.
+// go to the end in default order. Add a missing Comments tab beside Lyrics.
 function normalizeTabOrder(order) {
   const known = Array.isArray(order)
     ? order.filter((id, i) => TAB_IDS.includes(id) && order.indexOf(id) === i)
     : [];
-  return [...known, ...TAB_IDS.filter((id) => !known.includes(id))];
+  const tabs = [...known, ...TAB_IDS.filter((id) => id !== "comments" && !known.includes(id))];
+  if (!tabs.includes("comments")) tabs.splice(tabs.indexOf("lyrics") + 1, 0, "comments");
+  return tabs;
 }
 
 function tabEnabled(id) {
