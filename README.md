@@ -52,8 +52,12 @@
 - **Copy and import your queue**: copy it as a readable tracklist to keep or
   share, and paste one back to replace the queue - the import reads the
   links, so a hand-edited or reformatted list still works
-- **Lyrics** via [LRCLIB](https://lrclib.net): time-synced highlight;
-  strictly opt-in (sends title/artist to lrclib.net), official songs only
+- **Lyrics**: follow the highlighted line and select a timed lyric to play
+  from that point. The opt-in Lyrics tab uses YouTube Music and can look up
+  missing lyrics or timestamps on [LRCLIB](https://lrclib.net). Songs with
+  untimed lyrics still show the text. Available for official songs.
+- **Comments**: read comments and replies for the current track in the
+  Comments tab when YouTube Music provides them.
 - **Sleep timer** with presets and custom minutes - a live countdown sits
   on the album art while it runs
 - **Themes**: dark, light, or follow the system, with eight accent colors
@@ -61,6 +65,9 @@
   optionally tinting the toolbar icon to match
 - **Compact mode**: one click collapses the popup to just the player card -
   art, controls, seek and volume
+- **Separate player window**: on desktop, turn this on under Settings →
+  Behavior. The toolbar icon opens or focuses a resizable player that stays
+  open as you switch tabs. Turn it off to return to the toolbar popup.
 - **Tabs your way**: drag them into your own order, hide the ones you never
   open, and pick which one the popup starts on
 - **Keyboard shortcuts**: play/pause, next, previous, like - plus unbound
@@ -95,7 +102,7 @@
 - **From source**: clone the repo and load it unpacked, no build step
   (Firefox: `about:debugging` → Load Temporary Add-on; Chrome: `chrome://extensions` → Load unpacked)
 
-Requires an open music.youtube.com tab; the popup becomes its remote control.
+Requires an open music.youtube.com tab. The player controls that tab.
 Nothing playing yet? Search, playlists and history still work, so you can
 start the music from the popup itself.
 
@@ -113,8 +120,8 @@ When Google changes internals, features may break until updated; bug reports are
 
 No analytics, no tracking, no data collection. Everything runs against the
 YouTube Music tab you already have open. The only external request is the
-opt-in lyrics lookup, which sends the current track's title and artist to
-lrclib.net - and nothing else, nowhere else.
+opt-in LRCLIB lookup for lyrics and timestamps. It sends the track's title,
+artist, duration and album when available to lrclib.net.
 
 ## Known limitations
 

@@ -1255,6 +1255,12 @@
 
   const runsText = (text) => (text?.runs ?? []).map((run) => run.text).join("");
 
+  function musicWatchTabs(data) {
+    const tabs = data?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
+      ?.watchNextTabbedResultsRenderer?.tabs ?? [];
+    return tabs.map((entry) => entry.tabRenderer).filter(Boolean);
+  }
+
   // Tile subtitles read "Song • Artist" / "Channel • 69K views", all
   // localized: prefer the linked runs (artist and channel pages), else drop
   // the leading type word.
@@ -1705,37 +1711,132 @@
     }
   }
 
-  // ---- lyrics (YTM's own Lyrics tab, the fallback behind LRCLIB) ----
-  // next → the watch tab whose browseId starts MPLYt → browse → a
-  // musicDescriptionShelfRenderer (text + "Source: LyricFind" footer, both
-  // localized). No lyrics: the tab is missing or unselectable, or the browse
-  // answers with a messageRenderer. { lyrics: "" } is that definite miss;
-  // null means we couldn't tell.
+  // ---- lyrics (YTM's own Lyrics tab) ----
+  // The watch response gives us the lyrics browse ID. The mobile browse
+  // response can include line timing; the desktop shelf usually has text.
+  const LYRICS_MOBILE_CLIENT = { clientName: "ANDROID_MUSIC", clientVersion: "7.21.50" };
+
+  function readLyricsBrowse(data) {
+    const contents = data?.contents;
+    const model = contents?.elementRenderer?.newElement?.type?.componentType?.model;
+    if (contents?.messageRenderer || model?.musicMessageModel) return { lyrics: "", source: "" };
+    const timed = model?.timedLyricsModel?.lyricsData;
+    if (Array.isArray(timed?.timedLyricsData)) {
+      const lines = timed.timedLyricsData.map((line) => {
+        const rawStart = line?.cueRange?.startTimeMilliseconds;
+        const start = rawStart == null || rawStart === "" ? NaN : Number(rawStart);
+        return {
+          text: typeof line?.lyricLine === "string" ? line.lyricLine.trim() : "",
+          t: Number.isFinite(start) && start >= 0 ? start / 1000 : null,
+        };
+      }).filter((line) => line.text);
+      if (lines.length) {
+        return {
+          lyrics: lines.map((line) => line.text).join("\n"),
+          timed: lines.some((line) => line.t !== null) ? lines : [],
+          source: typeof timed.sourceMessage === "string" ? timed.sourceMessage : "",
+        };
+      }
+    }
+    const shelf = (contents?.sectionListRenderer?.contents ?? []).find(
+      (section) => section.musicDescriptionShelfRenderer
+    )?.musicDescriptionShelfRenderer;
+    return shelf ? {
+      lyrics: runsText(shelf.description).replace(/\r\n?/g, "\n").trim(),
+      source: runsText(shelf.footer).trim(),
+    } : null;
+  }
+
   async function getLyrics(videoId) {
     try {
       if (!videoId) return null;
       const next = await innertubeRequest("next", { videoId });
-      const tabs =
-        next?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
-          ?.watchNextTabbedResultsRenderer?.tabs ?? [];
+      const tabs = musicWatchTabs(next);
       if (!tabs.length) return null;
-      const tab = tabs
-        .map((entry) => entry.tabRenderer)
-        .find((renderer) => renderer?.endpoint?.browseEndpoint?.browseId?.startsWith("MPLYt"));
+      const tab = tabs.find((renderer) => renderer.endpoint?.browseEndpoint?.browseId?.startsWith("MPLYt"));
       if (!tab || tab.unselectable) return { lyrics: "", source: "" };
-      const data = await innertubeRequest("browse", {
-        browseId: tab.endpoint.browseEndpoint.browseId,
-      });
-      if (data?.contents?.messageRenderer) return { lyrics: "", source: "" };
-      const shelf = (data?.contents?.sectionListRenderer?.contents ?? []).find(
-        (section) => section.musicDescriptionShelfRenderer
-      )?.musicDescriptionShelfRenderer;
-      if (!shelf) return null;
-      return {
-        lyrics: runsText(shelf.description).replace(/\r\n?/g, "\n").trim(),
-        source: runsText(shelf.footer).trim(),
-      };
+      const { browseId } = tab.endpoint.browseEndpoint;
+      const web = cfgGet("INNERTUBE_CONTEXT");
+      const { hl, gl, visitorData } = web?.client ?? {};
+      const mobile = readLyricsBrowse(await innertubeRequest("browse", {
+        browseId,
+        context: {
+          client: { ...LYRICS_MOBILE_CLIENT, hl, gl, visitorData },
+          user: web?.user ?? {},
+        },
+      }).catch(() => null));
+      if (mobile?.lyrics) return mobile;
+
+      // The current session or client version can affect the mobile reply.
+      return readLyricsBrowse(await innertubeRequest("browse", { browseId }));
     } catch (err) {
+      return null;
+    }
+  }
+
+  // Comments and replies come back from the watch endpoint. The renderer
+  // orders them, while the comment text and metadata live in the entities.
+  function commentContinuation(items = []) {
+    return items.findLast((item) => item?.continuationItemRenderer)?.continuationItemRenderer
+      ?.continuationEndpoint?.continuationCommand?.token ?? null;
+  }
+
+  function readComments(data) {
+    if (!data) return null;
+    const actions = [
+      ...(data.onResponseReceivedEndpoints ?? []),
+      ...(data.onResponseReceivedActions ?? []),
+    ];
+    const rows = actions.flatMap((action) =>
+      (action.reloadContinuationItemsCommand ?? action.appendContinuationItemsAction)?.continuationItems ?? []
+    );
+    if (!rows.length) return null;
+    const entities = new Map();
+    for (const mutation of data.frameworkUpdates?.entityBatchUpdate?.mutations ?? []) {
+      const entity = mutation.payload?.commentEntityPayload;
+      if (entity) entities.set(mutation.entityKey, entity);
+    }
+    const comments = [];
+    for (const row of rows) {
+      const thread = row.commentThreadRenderer;
+      const renderer = thread?.commentViewModel ?? row.commentViewModel;
+      const view = renderer?.commentViewModel ?? renderer;
+      const entity = entities.get(view?.commentKey);
+      const classic = thread?.comment?.commentRenderer ?? row.commentRenderer;
+      const id = entity?.properties?.commentId ?? view?.commentId ?? classic?.commentId;
+      const text = entity?.properties?.content?.content ?? runsText(classic?.contentText);
+      if (!id || typeof text !== "string" || !text.trim()) continue;
+      const replies = thread?.replies?.commentRepliesRenderer;
+      comments.push({
+        id,
+        text,
+        author: entity?.author?.displayName || runsText(classic?.authorText) || classic?.authorText?.simpleText || "",
+        published: entity?.properties?.publishedTime || runsText(classic?.publishedTimeText),
+        likes: entity?.toolbar?.likeCountNotliked || runsText(classic?.voteCount) || classic?.voteCount?.simpleText || "",
+        replyLabel: runsText(replies?.viewReplies?.buttonRenderer?.text),
+        replyToken: commentContinuation(replies?.subThreads ?? replies?.contents),
+      });
+    }
+    return { comments, continuation: commentContinuation(rows) };
+  }
+
+  async function getComments(videoId, continuation) {
+    try {
+      if (!continuation) {
+        if (!videoId) return null;
+        const tabs = musicWatchTabs(await innertubeRequest("next", { videoId }));
+        if (!tabs.length) return null;
+        // The localized tab title can change, but comments are the watch
+        // tab whose content reloads through a section-list continuation.
+        for (const tab of tabs) {
+          const entries = tab.content?.sectionListRenderer?.continuations ?? [];
+          continuation = entries.find((entry) => entry.reloadContinuationData)?.reloadContinuationData?.continuation;
+          if (continuation) break;
+        }
+        if (!continuation) return { unavailable: true };
+      }
+      return readComments(await innertubeRequest("next", { continuation }));
+    } catch {
       return null;
     }
   }
@@ -1891,6 +1992,7 @@
       command === "getPlaylistTracks" ||
       command === "getAlbum" ||
       command === "getLyrics" ||
+      command === "getComments" ||
       command === "playPlaylist" ||
       command === "addToPlaylist" ||
       command === "removeFromPlaylist"
@@ -1900,6 +2002,7 @@
         getPlaylistTracks: () => getPlaylistTracks(payload.browseId, payload.continuation),
         getAlbum: () => getAlbum(payload.browseId),
         getLyrics: () => getLyrics(payload.videoId),
+        getComments: () => getComments(payload.videoId, payload.continuation),
         playPlaylist: () => {
           userPlays++;
           return playPlaylist(payload.playlistId, payload.shuffle);

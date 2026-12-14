@@ -984,6 +984,15 @@ const commands = {
     media.currentTime = Math.min(Math.max(0, payload.position), Math.max(0, media.duration - 1));
     return true;
   },
+  seekLyric({ position, videoId, title, artist }) {
+    const state = readState();
+    if (!state.available || !Number.isFinite(position)) return false;
+    const sameTrack = videoId ? videoId === state.videoId : title === state.title && artist === state.artist;
+    if (!sameTrack || !commands.seek({ position })) return false;
+    if (wantPlaying !== null) wantPlaying = true;
+    else if (!isPlaying()) return commands.playPause();
+    return true;
+  },
   volumeUp: () => commands.setVolume({ volume: Math.min(100, currentVolume() + 10) }),
   volumeDown: () => commands.setVolume({ volume: Math.max(0, currentVolume() - 10) }),
   setVolume(payload) {
@@ -1233,6 +1242,9 @@ ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     broadcast();
   } else if (msg.type === "getYtmLyrics") {
     askBridgeAsync("getLyrics", { videoId: msg.videoId }).then(sendResponse);
+    return true;
+  } else if (msg.type === "getYtmComments") {
+    askBridgeAsync("getComments", { videoId: msg.videoId, continuation: msg.continuation }, 10000).then(sendResponse);
     return true;
   }
   return false;

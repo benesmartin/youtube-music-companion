@@ -5,6 +5,19 @@ const ext = globalThis.browser ?? globalThis.chrome;
 
 const el = (id) => document.getElementById(id);
 
+const isPlayerWindow = new URLSearchParams(location.search).get("window") === "1";
+document.body.classList.toggle("standalone", isPlayerWindow);
+if (isPlayerWindow) {
+  ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg?.type !== "getPlayerWindow") return false;
+    ext.windows.getCurrent().then(
+      (player) => sendResponse({ playerWindowId: player.id }),
+      () => sendResponse(null)
+    );
+    return true;
+  });
+}
+
 // Strings live in _locales/<lang>/messages.json. The browser picks the
 // catalog by its UI language; settings.language overrides that with one of
 // LANGUAGES. The override is cached whole in localStorage because the
@@ -66,6 +79,7 @@ function tn(base, count, ...subs) {
 
 // Screen readers pick their voice from lang.
 document.documentElement.lang = catalogLang;
+if (isPlayerWindow) document.title = t("actionTitle");
 
 // Static markup: data-i18n fills textContent, data-i18n-title the title,
 // data-i18n-placeholder the placeholder; data-i18n-args passes one
@@ -175,6 +189,8 @@ function renderIdle() {
   el("copy-link").disabled = true;
   el("copy-info").disabled = true;
   updateCaptureBar();
+  if (activeTab === "lyrics") renderLyrics();
+  if (activeTab === "comments") renderComments();
 }
 
 el("ad-skip").addEventListener("click", () => focusYtmTab());
@@ -193,7 +209,9 @@ function showPendingTrack(item) {
   // - expiring mid-reload used to flash the "nothing playing" idle view.
   pendingTrackTimer = setTimeout(() => {
     pendingTrackHold = null;
+    if (activeTab === "lyrics") renderLyrics();
   }, 12000);
+  if (activeTab === "lyrics") renderLyrics();
   el("title").textContent = item.title;
   el("title").title = "";
   el("artist").textContent = item.artist ?? "";
@@ -236,6 +254,7 @@ function render(state) {
     adState = state.ad
       ? { left: state.adLeft ?? null, duration: state.adDuration ?? null, skippable: Boolean(state.adSkippable) }
       : null;
+    if (adState && activeTab === "lyrics") renderLyrics();
     // SPA navigation blanks the bar briefly - only bail if it stays gone.
     if (lastState?.available) {
       if (!emptyTimer) {
@@ -251,6 +270,7 @@ function render(state) {
   }
   clearTimeout(emptyTimer);
   emptyTimer = null;
+  adState = null;
   playerView.hidden = false;
   emptyView.hidden = true;
   playerView.classList.remove("idle", "ad");
@@ -280,10 +300,10 @@ function render(state) {
   updateCaptureBar();
   // Must run AFTER lastState updates - renderLyrics reads it.
   if (activeTab === "lyrics") {
-    const lyricsStateKey = state.videoId || `${state.title}|${state.artist}`;
-    if (lyricsStateKey !== lyricsRenderKey) renderLyrics();
+    if (lyricsTrackKey(state) !== lyricsRenderKey) renderLyrics();
     else updateLyricsHighlight(state.position);
   }
+  if (activeTab === "comments") renderComments();
   el("album").classList.toggle("link", Boolean(state.albumUrl));
   el("radio").disabled = !state.videoId;
   el("copy-link").disabled = !state.videoId;
@@ -475,10 +495,23 @@ el("volume").addEventListener("input", () => {
   }
 });
 
-el("open-ytm").addEventListener("click", async () => {
-  await ext.tabs.create({ url: YTM_BASE });
-  window.close();
-});
+async function openBrowserTab(url) {
+  if (!isPlayerWindow) {
+    await ext.tabs.create({ url });
+    window.close();
+    return;
+  }
+  // The standalone window should keep its one player tab.
+  const browserWindow = await ext.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
+  if (browserWindow) {
+    await ext.tabs.create({ windowId: browserWindow.id, url });
+    await ext.windows.update(browserWindow.id, { focused: true });
+  } else {
+    await ext.windows.create({ url });
+  }
+}
+
+el("open-ytm").addEventListener("click", () => openBrowserTab(YTM_BASE));
 
 // ---- more-actions sheet ----
 // Slides over the tab area; persists until a click lands outside it.
@@ -730,7 +763,7 @@ async function focusYtmTab() {
   if (currentTabId === null) return;
   const tab = await ext.tabs.update(currentTabId, { active: true });
   await ext.windows.update(tab.windowId, { focused: true });
-  window.close();
+  if (!isPlayerWindow) window.close();
 }
 
 function goTo(command) {
@@ -1021,6 +1054,34 @@ function renderQueue(queue) {
 
 // ---- settings (theme) ----
 
+const playerWindowSwitch = el("set-player-window");
+if (ext.windows?.create) {
+  el("player-window-row").hidden = false;
+  const showPlayerWindow = (separate) => {
+    playerWindowSwitch.classList.toggle("on", separate);
+    playerWindowSwitch.setAttribute("aria-checked", String(separate));
+  };
+  ext.storage.local.get("playerWindow").then(({ playerWindow }) => {
+    showPlayerWindow(playerWindow === true);
+    playerWindowSwitch.disabled = false;
+  }).catch(() => {});
+  ext.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.playerWindow) showPlayerWindow(changes.playerWindow.newValue === true);
+  });
+  playerWindowSwitch.addEventListener("click", async () => {
+    const separate = playerWindowSwitch.getAttribute("aria-checked") !== "true";
+    playerWindowSwitch.disabled = true;
+    try {
+      await ext.storage.local.set({ playerWindow: separate });
+      showPlayerWindow(separate);
+    } catch {
+      showToast(t("setPlayerWindowFailed"));
+    } finally {
+      playerWindowSwitch.disabled = false;
+    }
+  });
+}
+
 const DEFAULT_SETTINGS = {
   theme: "dark", // "dark" | "light" | "system"
   accent: "red",
@@ -1034,7 +1095,8 @@ const DEFAULT_SETTINGS = {
   rowPlayNext: true,
   rowAddToQueue: true,
   rowRadio: true,
-  tabOrder: ["queue", "history", "lyrics", "search", "playlists", "home"],
+  tabOrder: ["queue", "history", "lyrics", "comments", "search", "playlists", "home"],
+  tabOrderVersion: 2,
   hiddenTabs: [],
   defaultTab: "queue",
   language: "system", // "system" or a LANGUAGES code
@@ -1157,7 +1219,14 @@ function saveSettings() {
 
 async function loadSettings() {
   try {
-    settings = { ...DEFAULT_SETTINGS, ...(await ext.storage.local.get("settings")).settings };
+    const { settings: stored } = await ext.storage.local.get("settings");
+    settings = { ...DEFAULT_SETTINGS, ...stored };
+    // Update the previous default once. Subsequent saves retain user choices
+    // even if they deliberately move Comments to the end.
+    if (stored?.tabOrderVersion === undefined &&
+      Array.isArray(stored?.tabOrder) && stored.tabOrder.join() === PREVIOUS_DEFAULT_TAB_ORDER) {
+      settings.tabOrder = [...TAB_IDS];
+    }
   } catch {
     // defaults stand
   }
@@ -1175,14 +1244,20 @@ async function loadSettings() {
       // the memo listener fills it in
     }
   }
+  let storedCommentsEnabled;
   try {
-    lyricsEnabled = Boolean((await ext.storage.local.get("lyricsEnabled")).lyricsEnabled);
+    const stored = await ext.storage.local.get(["lyricsEnabled", "commentsEnabled"]);
+    lyricsEnabled = Boolean(stored.lyricsEnabled);
+    storedCommentsEnabled = stored.commentsEnabled;
   } catch {
     lyricsEnabled = false;
   }
   el("set-lyrics").classList.toggle("on", lyricsEnabled);
   applySettings();
   updateLyricsTab();
+  setCommentsEnabled(commentsEnabled ?? (storedCommentsEnabled !== false));
+  keepOneTabVisible();
+  commentsSwitch.disabled = false;
   // The markup starts on Queue; open on the chosen tab instead. Only from
   // the untouched start - a click that already landed wins.
   if (activeTab === "queue" && homeTab() !== "queue") switchTab(homeTab());
@@ -1191,7 +1266,8 @@ async function loadSettings() {
   // reworded or added strings): rebuild it and start over, once.
   const cacheStale =
     (overrideCatalog?.lang ?? "system") !== settings.language ||
-    (overrideCatalog && overrideCatalog.version !== ext.runtime.getManifest().version);
+    (overrideCatalog &&
+      (overrideCatalog.version !== ext.runtime.getManifest().version || !overrideCatalog.messages?.tabComments));
   if (cacheStale) applyLanguage(settings.language);
   try {
     if (sessionStorage.getItem("reopenSettings")) {
@@ -1248,22 +1324,30 @@ for (const [code, native] of LANGUAGES) {
 
 // ---- tab order, hidden tabs, default tab ----
 // Order is an array of tab ids; the strip is re-sorted in place, so the tabs
-// keep their listeners. Hidden ids are a second array; lyrics is hidden by
-// its own opt-in as well. The default tab is whichever opens with the popup.
+// keep their listeners. Hidden ids are a second array. Lyrics and comments
+// also have feature switches. The default tab opens with the popup.
 const TAB_IDS = DEFAULT_SETTINGS.tabOrder;
+const PREVIOUS_DEFAULT_TAB_ORDER = "queue,history,lyrics,search,playlists,home,comments";
 
 // Pure: unknown ids and repeats drop out, tabs missing from a stored order
-// (a future tab, a hand-edited value) go to the end in default order.
+// go to the end in default order. Add a missing Comments tab beside Lyrics.
 function normalizeTabOrder(order) {
   const known = Array.isArray(order)
     ? order.filter((id, i) => TAB_IDS.includes(id) && order.indexOf(id) === i)
     : [];
-  return [...known, ...TAB_IDS.filter((id) => !known.includes(id))];
+  const tabs = [...known, ...TAB_IDS.filter((id) => id !== "comments" && !known.includes(id))];
+  if (!tabs.includes("comments")) tabs.splice(tabs.indexOf("lyrics") + 1, 0, "comments");
+  return tabs;
+}
+
+function tabEnabled(id) {
+  if (id === "lyrics") return Boolean(lyricsEnabled);
+  if (id === "comments") return commentsEnabled === true;
+  return true;
 }
 
 function tabVisible(id) {
-  if (id === "lyrics" && !lyricsEnabled) return false;
-  return !settings.hiddenTabs.includes(id);
+  return tabEnabled(id) && !settings.hiddenTabs.includes(id);
 }
 
 function visibleTabs() {
@@ -1286,6 +1370,14 @@ function applyTabOrder() {
     tab.hidden = !tabVisible(id);
     strip.insertBefore(tab, el("autoplay-toggle"));
   }
+}
+
+function keepOneTabVisible() {
+  if (visibleTabs().length) return;
+  const first = settings.tabOrder.find(tabEnabled);
+  settings.hiddenTabs = settings.hiddenTabs.filter((id) => id !== first);
+  settings.defaultTab = first;
+  saveSettings();
 }
 
 function setTabOrder(order) {
@@ -1360,8 +1452,7 @@ function renderTabOrder() {
     show.setAttribute("role", "switch");
     show.classList.toggle("on", visible);
     show.title = t("tabShow");
-    // The last visible tab stays; lyrics is governed by its own opt-in.
-    show.disabled = (visible && visibleTabs().length === 1) || (id === "lyrics" && !lyricsEnabled);
+    show.disabled = !tabEnabled(id) || (visible && visibleTabs().length === 1);
     show.addEventListener("click", () => setTabHidden(id, visible));
     row.append(pick, show);
     for (const [icon, delta, title] of [
@@ -1672,8 +1763,7 @@ async function renderShortcuts() {
     note.className = "settings-manage";
     note.textContent = t("shortcutEditInBrowser");
     note.addEventListener("click", () => {
-      ext.tabs.create({ url: "chrome://extensions/shortcuts" });
-      window.close();
+      openBrowserTab("chrome://extensions/shortcuts");
     });
     wrap.append(note);
   }
@@ -2670,18 +2760,185 @@ el("album-open").addEventListener("click", () => {
   focusYtmTab();
 });
 
-// ---- lyrics (LRCLIB) ----
+// ---- comments ----
+
+const commentsSwitch = el("set-comments");
+let commentsEnabled = null;
+let commentsTrack = null;
+
+function setCommentsEnabled(enabled) {
+  if (commentsEnabled === enabled) return;
+  commentsEnabled = enabled;
+  commentsSwitch.classList.toggle("on", enabled);
+  commentsSwitch.setAttribute("aria-checked", String(enabled));
+  applyTabOrder();
+  keepOneTabVisible();
+  renderTabOrder();
+  if (!enabled) {
+    commentsTrack = null;
+    el("comments-list").replaceChildren();
+    if (activeTab === "comments") switchTab(homeTab());
+  }
+}
+
+commentsSwitch.addEventListener("click", async () => {
+  const enabled = !commentsEnabled;
+  commentsSwitch.disabled = true;
+  try {
+    await ext.storage.local.set({ commentsEnabled: enabled });
+  } catch {
+    // Use the new preference for this session if storage is unavailable.
+  } finally {
+    setCommentsEnabled(enabled);
+    commentsSwitch.disabled = false;
+  }
+});
+
+ext.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.commentsEnabled) {
+    setCommentsEnabled(changes.commentsEnabled.newValue !== false);
+  }
+});
+
+function buildComment(comment, track) {
+  const entry = document.createElement("article");
+  entry.className = "comment-entry";
+  const meta = document.createElement("div");
+  meta.className = "comment-meta";
+  if (comment.author) {
+    const author = document.createElement("strong");
+    author.textContent = comment.author;
+    meta.append(author);
+  }
+  const published = document.createElement("span");
+  published.textContent = comment.published;
+  meta.append(published);
+  const text = document.createElement("p");
+  text.className = "comment-text";
+  text.dir = "auto";
+  text.textContent = comment.text;
+  entry.append(meta, text);
+
+  if (comment.likes) {
+    const likes = document.createElement("div");
+    likes.className = "comment-likes";
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "#i-thumb-up");
+    icon.append(use);
+    likes.append(icon, comment.likes);
+    likes.setAttribute("aria-label", `${t("like")} ${comment.likes}`);
+    entry.append(likes);
+  }
+
+  if (comment.replyToken) {
+    const details = document.createElement("details");
+    details.className = "comment-replies";
+    const summary = document.createElement("summary");
+    summary.textContent = comment.replyLabel || t("commentsReplies");
+    const replies = document.createElement("div");
+    details.append(summary, replies);
+    details.addEventListener("toggle", () => {
+      if (details.open && !replies.hasChildNodes()) {
+        addCommentsPage(replies, track, comment.replyToken, true);
+      }
+    });
+    entry.append(details);
+  }
+  return entry;
+}
+
+function addCommentsPage(list, track, continuation = null, autoLoad = false, seen = new Set()) {
+  const footer = document.createElement("div");
+  footer.className = "comments-footer";
+  const note = document.createElement("span");
+  note.setAttribute("role", "status");
+  note.hidden = true;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = t("commentsMore");
+  footer.append(note, button);
+  list.append(footer);
+
+  async function loadPage() {
+    if (commentsTrack !== track || !commentsEnabled) return;
+    button.hidden = true;
+    note.hidden = false;
+    note.textContent = t("commentsLoading");
+    let result = null;
+    try {
+      result = await ext.tabs.sendMessage(track.tabId, {
+        type: "getYtmComments",
+        videoId: track.videoId,
+        continuation,
+      });
+    } catch {
+      // The tab reloaded or the page bridge didn't answer.
+    }
+    if (commentsTrack !== track || !list.isConnected) return;
+    if (!result) {
+      note.textContent = t("commentsFailed");
+      button.textContent = t("commentsRetry");
+      button.hidden = false;
+      return;
+    }
+    if (result.unavailable) {
+      note.textContent = t("commentsUnavailable");
+      return;
+    }
+    for (const comment of result.comments) {
+      if (seen.has(comment.id)) continue;
+      seen.add(comment.id);
+      list.insertBefore(buildComment(comment, track), footer);
+    }
+    footer.remove();
+    if (result.continuation && result.continuation !== continuation) {
+      addCommentsPage(list, track, result.continuation, false, seen);
+    } else if (!seen.size) {
+      noteInto(list, t("commentsEmpty"));
+    }
+  }
+
+  button.addEventListener("click", loadPage);
+  if (autoLoad) loadPage();
+}
+
+function renderComments() {
+  if (!commentsEnabled) return;
+  const videoId = lastState?.videoId || null;
+  if (commentsTrack?.videoId === videoId && commentsTrack.tabId === currentTabId) return;
+  const track = { videoId, tabId: currentTabId };
+  commentsTrack = track;
+  const list = el("comments-list");
+  list.replaceChildren();
+  el("comments-pane").scrollTop = 0;
+  el("comments-open").hidden = !videoId;
+  if (videoId) addCommentsPage(list, track, null, true);
+  else noteInto(list, t("commentsNothingPlaying"));
+}
+
+el("comments-open").addEventListener("click", () => focusYtmTab());
+
+// ---- lyrics ----
 // Opt-in (sends title/artist to lrclib.net), official songs only.
 
 const LYRICS_TYPES = new Set(["MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV"]);
 
 let lyricsEnabled = null; // null = not read from storage yet
-let lyricsKey = null; // track the pane currently reflects
-let lyricsRenderKey = null; // track renderLyrics last ran for (any outcome)
+let lyricsRenderKey = null;
 const LYRICS_SETTLE_MS = 800; // matches the tab's first prefetch delay
 let lyricsLines = null; // [{t, text, el}] when synced lyrics are shown
+let activeLyric = null;
 let lyricsFetchId = 0;
 let lyricsScrollHold = 0; // pause autoscroll until this timestamp
+
+function lyricsTrackKey(state) {
+  if (pendingTrackHold) return "pending";
+  if (adState) return "ad";
+  if (!state?.available || !state.title) return "idle";
+  return JSON.stringify([state.videoId || [state.title, state.artist], lyricsEligible(state)]);
+}
 
 function lyricsEligible(state) {
   if (!state?.available || !state.title) return false;
@@ -2698,17 +2955,6 @@ function lyricsNote(text) {
   note.textContent = text;
   pane.append(note);
   return note;
-}
-
-async function getLyricsEnabled() {
-  if (lyricsEnabled === null) {
-    try {
-      lyricsEnabled = Boolean((await ext.storage.local.get("lyricsEnabled")).lyricsEnabled);
-    } catch {
-      lyricsEnabled = false;
-    }
-  }
-  return lyricsEnabled;
 }
 
 function renderLyricsOptIn() {
@@ -2728,21 +2974,15 @@ function renderLyricsOptIn() {
 function setLyricsEnabled(value) {
   lyricsEnabled = value;
   el("set-lyrics").classList.toggle("on", value);
-  // Lyrics was the last visible tab: the strip must keep one, so the first
-  // tab in order comes back and takes the default, as the Show switches do.
-  if (!value && !visibleTabs().length) {
-    const first = settings.tabOrder.find((id) => id !== "lyrics");
-    settings.hiddenTabs = settings.hiddenTabs.filter((id) => id !== first);
-    settings.defaultTab = first;
-    saveSettings();
-  }
+  if (!value) keepOneTabVisible();
   updateLyricsTab();
   try {
     ext.storage.local.set({ lyricsEnabled: value });
   } catch {
     // session-only preference
   }
-  lyricsKey = null; // force the pane to re-evaluate (fetch or opt-in prompt)
+  lyricsRenderKey = null;
+  lyricsFetchId += 1;
   if (!value && activeTab === "lyrics") switchTab(homeTab());
   else if (activeTab === "lyrics") renderLyrics();
 }
@@ -2769,7 +3009,7 @@ function parseLrc(text) {
   return lines.sort((a, b) => a.t - b.t);
 }
 
-function showLyricsEntry(entry) {
+function showLyricsEntry(entry, track) {
   const pane = el("lyrics-pane");
   pane.textContent = "";
   lyricsLines = null;
@@ -2781,54 +3021,72 @@ function showLyricsEntry(entry) {
     lyricsNote(t("lyricsInstrumental"));
     return;
   }
-  if (entry.synced) {
-    const lines = parseLrc(entry.synced);
-    if (lines.length) {
-      for (const line of lines) {
-        const div = document.createElement("div");
-        div.className = "lyr-line";
-        div.textContent = line.text;
-        div.addEventListener("click", () => send("seek", { position: line.t }));
-        line.el = div;
-        pane.append(div);
+  const lines = entry.timed?.length ? entry.timed : parseLrc(entry.synced);
+  if (lines.length) {
+    const { videoId, title, artist } = track;
+    for (const line of lines) {
+      if (line.t === null) {
+        const untimed = document.createElement("div");
+        untimed.className = "lyr-line";
+        untimed.textContent = line.text;
+        pane.append(untimed);
+        continue;
       }
-      lyricsLines = lines;
-      updateLyricsHighlight(lastState?.position ?? 0, true);
-      return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "lyr-line";
+      button.textContent = line.text;
+      button.addEventListener("click", () => {
+        if (adState || pendingTrackHold || lyricsTrackKey(lastState) !== lyricsRenderKey) return;
+        send("seekLyric", { position: line.t, videoId, title, artist });
+        lyricsScrollHold = 0;
+      });
+      line.el = button;
+      pane.append(button);
     }
-  }
-  if (entry.plain?.trim()) {
+    lyricsLines = lines.filter((line) => line.t !== null).sort((a, b) => a.t - b.t);
+  } else if (entry.plain?.trim()) {
+    const notice = document.createElement("div");
+    notice.className = "lyr-timing-note";
+    notice.textContent = t("lyricsUntimed");
+    pane.append(notice);
     const div = document.createElement("div");
     div.className = "lyr-plain";
     div.textContent = entry.plain.trim();
     pane.append(div);
-    if (entry.provider === "ytm") {
-      const credit = document.createElement("div");
-      credit.className = "lyr-credit";
-      credit.textContent = entry.source || t("lyricsFromYtm");
-      pane.append(credit);
-    }
-    pane.scrollTop = 0;
+  } else {
+    lyricsNote(t("lyricsNotFound"));
     return;
   }
-  lyricsNote(t("lyricsNotFound"));
+  if (entry.provider === "ytm") {
+    const credit = document.createElement("div");
+    credit.className = "lyr-credit";
+    credit.textContent = entry.source || t("lyricsFromYtm");
+    pane.append(credit);
+  }
+  updateLyricsHighlight(lastState?.position ?? 0, true);
 }
 
 function updateLyricsHighlight(position, force = false) {
-  if (!lyricsLines || el("lyrics-pane").hidden) return;
-  // Closest stamp wins - source offsets err by half a gap instead of a full one.
-  let current = -1;
+  if (!lyricsLines || el("lyrics-pane").hidden || settings.compact) return;
+  // Match the closest timestamp so the player follows the original behavior.
+  let current = null;
   let best = Infinity;
-  for (let i = 0; i < lyricsLines.length; i++) {
-    const distance = Math.abs(lyricsLines[i].t - position);
+  for (const line of lyricsLines) {
+    const distance = Math.abs(line.t - position);
     if (distance < best) {
       best = distance;
-      current = i;
+      current = line.el;
     }
   }
-  lyricsLines.forEach((line, i) => line.el.classList.toggle("cur", i === current));
-  if (current >= 0 && (force || Date.now() > lyricsScrollHold)) {
-    lyricsLines[current].el.scrollIntoView({
+  if (!force && current === activeLyric) return;
+  activeLyric?.classList.remove("cur");
+  activeLyric?.removeAttribute("aria-current");
+  activeLyric = current;
+  activeLyric?.classList.add("cur");
+  activeLyric?.setAttribute("aria-current", "true");
+  if (activeLyric && (force || Date.now() > lyricsScrollHold)) {
+    activeLyric.scrollIntoView({
       block: "center",
       behavior: force ? "auto" : "smooth",
     });
@@ -2836,49 +3094,51 @@ function updateLyricsHighlight(position, force = false) {
 }
 
 // Manual scrolling pauses the autoscroll so it doesn't fight the user.
-el("lyrics-pane").addEventListener("wheel", () => {
-  lyricsScrollHold = Date.now() + 4000;
-});
+for (const event of ["wheel", "touchmove"]) {
+  el("lyrics-pane").addEventListener(event, () => {
+    lyricsScrollHold = Date.now() + 4000;
+  }, { passive: true });
+}
 
 async function renderLyrics() {
   const state = lastState;
-  // render() re-invokes only when this key changes, whatever the outcome.
-  lyricsRenderKey =
-    state?.available && state.title ? state.videoId || `${state.title}|${state.artist}` : null;
-  if (!state?.available || !state.title) {
-    lyricsKey = null;
-    lyricsLines = null;
+  const key = lyricsTrackKey(state);
+  if (key === lyricsRenderKey) {
+    updateLyricsHighlight(state?.position ?? 0, true);
+    return;
+  }
+  lyricsRenderKey = key;
+  const fetchId = ++lyricsFetchId;
+  lyricsLines = null;
+  activeLyric = null;
+  lyricsScrollHold = 0;
+  el("lyrics-pane").scrollTop = 0;
+  if (key === "pending") {
+    lyricsNote(t("lyricsLooking"));
+    return;
+  }
+  if (key === "ad" || key === "idle") {
     lyricsNote(t(adState ? "adPlaying" : "lyricsNothingPlaying"));
     return;
   }
   if (!lyricsEligible(state)) {
-    lyricsKey = null;
-    lyricsLines = null;
     lyricsNote(t("lyricsSongsOnly"));
     return;
   }
-  if (!(await getLyricsEnabled())) {
-    lyricsKey = null;
-    lyricsLines = null;
+  if (!lyricsEnabled) {
     renderLyricsOptIn();
     return;
   }
-  const key = state.videoId || `${state.title}|${state.artist}`;
-  if (key === lyricsKey) return; // pane already reflects this track
-  lyricsKey = key;
   lyricsNote(t("lyricsLooking"));
-  const fetchId = ++lyricsFetchId;
   // The videoId flips before the bar's title and duration do. A lookup sent
   // in that window asks LRCLIB about the previous track and the background
   // caches the answer under the NEW id. Let the bar settle first (the tab's
   // own prefetch waits the same way) and read the state again at send time.
   await new Promise((resolve) => setTimeout(resolve, LYRICS_SETTLE_MS));
-  if (fetchId !== lyricsFetchId) return;
   const settled = lastState;
-  if (!settled || (settled.videoId || `${settled.title}|${settled.artist}`) !== key) return;
+  if (fetchId !== lyricsFetchId || lyricsTrackKey(settled) !== key) return;
   if (!settled.duration) {
     // Still no duration - the next state push re-enters renderLyrics.
-    lyricsKey = null;
     lyricsRenderKey = null;
     return;
   }
@@ -2899,8 +3159,8 @@ async function renderLyrics() {
   } catch {
     entry = null;
   }
-  if (fetchId !== lyricsFetchId) return; // a newer track superseded this fetch
-  showLyricsEntry(entry ?? { synced: "", plain: "", instrumental: false });
+  if (fetchId !== lyricsFetchId || lyricsTrackKey(lastState) !== key) return;
+  showLyricsEntry(entry ?? { error: true }, settled);
 }
 
 // Jump to Queue once the picked song is confirmed playing AND a fresh queue
@@ -2948,6 +3208,8 @@ function switchTab(name) {
   el("history-list").hidden = name !== "history";
   el("home-list").hidden = name !== "home";
   el("lyrics-pane").hidden = name !== "lyrics";
+  el("comments-pane").hidden = name !== "comments";
+  el("comments-tab").setAttribute("aria-pressed", String(name === "comments"));
   el("search-pane").hidden = name !== "search";
   el("playlists-pane").hidden = name !== "playlists";
   el("album-pane").hidden = name !== "album";
@@ -2957,6 +3219,7 @@ function switchTab(name) {
   if (name === "history") requestHistory();
   if (name === "home") requestHome();
   if (name === "lyrics") renderLyrics();
+  if (name === "comments") renderComments();
   if (name === "search") el("search-input").focus();
   if (name === "playlists") requestPlaylists();
   if (name === "settings") renderShortcuts();
@@ -2970,7 +3233,9 @@ for (const tab of document.querySelectorAll(".tab")) {
 }
 
 async function connect() {
+  if (port) return;
   const tabs = await ext.tabs.query({ url: "https://music.youtube.com/*" });
+  if (port) return;
   // Audible tabs first, discarded ones last (they have no content script),
   // most recently used within each group.
   const rank = (t) => (t.audible ? 0 : t.discarded ? 2 : 1);
@@ -3013,9 +3278,14 @@ el("empty-open").addEventListener("click", async () => {
     const tab = await ext.tabs.update(sleepingTabId, { active: true });
     if (tab?.windowId !== undefined) await ext.windows.update(tab.windowId, { focused: true });
   } catch {
-    // the tab went away; the next popup open will report honestly
+    // The tab may have been closed.
   }
-  window.close();
+  if (!isPlayerWindow) window.close();
+  else {
+    reconnectAttempts = 0;
+    wakeState = null;
+    connect();
+  }
 });
 
 function showWaking() {
@@ -3069,7 +3339,7 @@ el("empty-allow").addEventListener("click", () => {
     },
     () => {}
   );
-  if (ext.runtime.getBrowserInfo) setTimeout(() => window.close(), 100);
+  if (!isPlayerWindow && ext.runtime.getBrowserInfo) setTimeout(() => window.close(), 100);
 });
 
 function resetEmptyCopy() {
@@ -3266,8 +3536,13 @@ function tryTab(candidates, index) {
     port = null;
     // A dead tab (no content script) drops the port before ever speaking -
     // fall through to the next candidate. A live one closing means retry all.
-    if (alive) connect();
-    else tryTab(candidates, index + 1);
+    if (alive) {
+      lastState = null;
+      adState = null;
+      if (activeTab === "lyrics") renderLyrics();
+      if (activeTab === "comments") renderComments();
+      connect();
+    } else tryTab(candidates, index + 1);
   });
 }
 
@@ -3458,6 +3733,15 @@ el("rate-go").addEventListener("click", () => (updateAnnounced ? answerUpdate(tr
 el("rate-dismiss").addEventListener("click", () =>
   updateAnnounced ? answerUpdate(false) : answerRate(false)
 );
+
+if (isPlayerWindow) {
+  ext.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (!port && changeInfo.status === "complete" && tab.url?.startsWith(YTM_BASE)) {
+      reconnectAttempts = 0;
+      connect();
+    }
+  });
+}
 
 loadSettings();
 connect();

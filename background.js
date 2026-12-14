@@ -1,7 +1,68 @@
-// Routes keyboard shortcuts (manifest "commands") to the YouTube Music tab.
-// Must stay service-worker-safe for Chrome: no DOM, no persistent state.
+// Handles the toolbar action and routes commands to the YouTube Music tab.
+// Must stay service-worker-safe for Chrome: no DOM.
 
 const ext = globalThis.browser ?? globalThis.chrome;
+
+const PLAYER_PAGE = "popup/popup.html";
+let openingPlayer = null;
+
+async function syncPlayerAction() {
+  const { playerWindow } = await ext.storage.local.get("playerWindow");
+  await ext.action.setPopup({ popup: playerWindow && ext.windows?.create ? "" : PLAYER_PAGE });
+}
+
+function refreshPlayerAction() {
+  syncPlayerAction().catch((error) => console.error("Could not set player mode", error));
+}
+
+ext.runtime.onStartup.addListener(refreshPlayerAction);
+ext.runtime.onInstalled.addListener(refreshPlayerAction);
+ext.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.playerWindow) refreshPlayerAction();
+});
+
+async function focusPlayerWindow(id) {
+  if (!Number.isInteger(id)) return false;
+  try {
+    const player = await ext.windows.get(id);
+    await ext.windows.update(id, {
+      ...(player.state === "minimized" ? { state: "normal" } : {}),
+      focused: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function openPlayerWindow() {
+  // Session storage survives service-worker suspension. Window IDs are
+  // session-local and must never be persisted across browser restarts.
+  const { playerWindowId } = await ext.storage.session.get("playerWindowId");
+  if (await focusPlayerWindow(playerWindowId)) return;
+
+  // A browser-restored player can answer even with fresh session storage.
+  const restored = await ext.runtime.sendMessage({ type: "getPlayerWindow" }).catch(() => null);
+  if (await focusPlayerWindow(restored?.playerWindowId)) {
+    await ext.storage.session.set({ playerWindowId: restored.playerWindowId });
+    return;
+  }
+  const player = await ext.windows.create({
+    url: ext.runtime.getURL(`${PLAYER_PAGE}?window=1`),
+    type: "popup",
+    width: 466,
+    height: 540,
+  });
+  await ext.storage.session.set({ playerWindowId: player.id });
+}
+
+// The browser dispatches this only when the toolbar has no native popup.
+ext.action.onClicked?.addListener(() => {
+  if (openingPlayer || !ext.windows?.create) return;
+  openingPlayer = openPlayerWindow()
+    .catch((error) => console.error("Could not open player window", error))
+    .finally(() => { openingPlayer = null; });
+});
 
 const SHORTCUT_COMMANDS = {
   "play-pause": "playPause",
@@ -159,12 +220,12 @@ ext.storage.onChanged.addListener((changes, area) => {
   }
 });
 
-// ---- lyrics (LRCLIB, then YouTube Music's own) ----
+// ---- lyrics (YouTube Music, with LRCLIB for missing timestamps or text) ----
 // Fetching lives here so content can prefetch and the popup gets cache hits.
 
 const LYRICS_CACHE_LIMIT = 40;
 // Bump when matching logic changes to drop stale cached entries.
-const LYRICS_CACHE_VERSION = 4;
+const LYRICS_CACHE_VERSION = 6;
 // One budget for the whole get → search → title-only search chain.
 const LRCLIB_TIMEOUT_MS = 6000;
 
@@ -173,33 +234,54 @@ async function readLyricsCache() {
   return stored.lyricsCacheVersion === LYRICS_CACHE_VERSION ? stored.lyricsCache ?? {} : {};
 }
 
-// Fold case/diacritics/"(Remastered)"-suffixes so cosmetics don't block matches.
+// Keep accents and punctuation from getting in the way of track matching.
 function normalizeName(name) {
   return (name ?? "")
     .toLowerCase()
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\(.*?\)|\[.*?\]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }
+
+function nameVariants(name) {
+  const text = (name ?? "").normalize("NFKC");
+  const groups = /\(([^()]*)\)|\[([^\[\]]*)\]/g;
+  const main = normalizeName(text.replace(groups, ""));
+  const variants = new Set([main, normalizeName(text)]);
+  // A title or artist in another script is often listed in parentheses,
+  // e.g. "Through the Night (밤편지)" or "IU (아이유)".
+  const usesLatin = /\p{Script=Latin}/u.test(main);
+  for (const group of text.matchAll(groups)) {
+    const alias = normalizeName(group[1] ?? group[2]);
+    if (/\p{L}/u.test(alias) && /\p{Script=Latin}/u.test(alias) !== usesLatin) {
+      variants.add(alias);
+    }
+  }
+  return [...variants].filter(Boolean);
+}
+
+const hasSyncedLyrics = (entry) => Boolean(entry?.syncedLyrics?.trim());
 
 // Fuzzy search returns wrong songs - demand a title match + artist overlap.
 function pickLyricsHit(hits, track) {
   if (!Array.isArray(hits) || !hits.length) return null;
-  const title = normalizeName(track.title);
-  const artist = normalizeName(track.artist);
+  const titles = nameVariants(track.title);
+  const artists = nameVariants(track.artist);
+  const distance = (hit) => Math.abs((hit.duration ?? 0) - track.duration);
   const candidates = hits.filter((hit) => {
-    if (normalizeName(hit.trackName) !== title) return false;
-    const hitArtist = normalizeName(hit.artistName);
-    return hitArtist === artist || hitArtist.includes(artist) || artist.includes(hitArtist);
+    if (distance(hit) > 10 || !nameVariants(hit.trackName).some((name) => titles.includes(name))) {
+      return false;
+    }
+    return nameVariants(hit.artistName).some((credit) =>
+      artists.some((artist) => ` ${credit} `.includes(` ${artist} `) || ` ${artist} `.includes(` ${credit} `))
+    );
   });
-  if (!candidates.length) return null;
   candidates.sort(
-    (a, b) =>
-      Math.abs((a.duration ?? 0) - track.duration) - Math.abs((b.duration ?? 0) - track.duration)
+    (a, b) => Number(hasSyncedLyrics(b)) - Number(hasSyncedLyrics(a)) || distance(a) - distance(b)
   );
-  return Math.abs((candidates[0].duration ?? 0) - track.duration) <= 10 ? candidates[0] : null;
+  return candidates[0] ?? null;
 }
 
 async function lrclibSearch(query, signal) {
@@ -221,22 +303,26 @@ async function lrclibLookup(track) {
   });
   if (track.album) params.set("album_name", track.album);
   const res = await fetch(`https://lrclib.net/api/get?${params}`, { signal });
-  if (res.ok) return res.json();
-  // Miss - search and take the closest duration within reason.
-  let hit = pickLyricsHit(
-    await lrclibSearch({ track_name: track.title, artist_name: track.artist }, signal),
-    track
-  );
-  if (!hit) {
-    // Multi-artist bylines match no LRCLIB credit as a filter - retry on
-    // title alone; pickLyricsHit still demands the artist overlap.
-    hit = pickLyricsHit(await lrclibSearch({ track_name: track.title }, signal), track);
+  let fallback = res.ok ? await res.json() : null;
+  if (hasSyncedLyrics(fallback) || fallback?.instrumental) return fallback;
+  try {
+    // Search even if the exact lookup only has plain text. The title-only
+    // search also covers bilingual and multi-artist bylines.
+    for (const query of [
+      { track_name: track.title, artist_name: track.artist },
+      { track_name: track.title },
+    ]) {
+      const hit = pickLyricsHit(await lrclibSearch(query, signal), track);
+      if (hasSyncedLyrics(hit)) return hit;
+      fallback ??= hit;
+    }
+  } catch (error) {
+    if (!fallback) throw error;
   }
-  return hit;
+  return fallback;
 }
 
-// The Lyrics tab YTM itself shows, read through the tab's bridge: plain
-// text only. { lyrics: "" } = YTM has none; null = couldn't ask.
+// { lyrics: "" } is a definite miss; null means the bridge couldn't tell.
 async function ytmLyrics(videoId, tabId) {
   if (!videoId) return null;
   try {
@@ -267,34 +353,30 @@ async function doGetLyrics(track, tabId) {
       const cache = await readLyricsCache();
       if (cache[track.videoId]) return cache[track.videoId];
     }
+    const ytm = await ytmLyrics(track.videoId, tabId);
     let data = null;
     let lookupFailed = false;
-    try {
-      data = await lrclibLookup(track);
-    } catch {
-      // Network/server trouble is not "no lyrics" - never cache it, so the
-      // next play retries instead of showing a permanent miss.
-      lookupFailed = true;
-    }
-    let entry = {
-      synced: data?.syncedLyrics ?? "",
-      plain: data?.plainLyrics ?? "",
-      instrumental: Boolean(data?.instrumental),
-      error: lookupFailed,
-      at: Date.now(),
-    };
-    let cacheable = !lookupFailed;
-    if (!entry.synced && !entry.plain && !entry.instrumental) {
-      const ytm = await ytmLyrics(track.videoId, tabId);
-      if (ytm?.lyrics) {
-        entry = { ...entry, plain: ytm.lyrics, provider: "ytm", source: ytm.source, error: false };
-      } else if (!ytm) {
-        cacheable = false;
+    if (!ytm?.timed?.length) {
+      try {
+        data = await lrclibLookup(track);
+      } catch {
+        lookupFailed = true;
       }
     }
-    // Behind an LRCLIB failure the fallback stays uncached too - LRCLIB may
-    // have synced lyrics once it's back.
-    if (track.videoId && cacheable) {
+    const synced = data?.syncedLyrics?.trim() ?? "";
+    const useYtm = Boolean(ytm?.lyrics && !synced);
+    const entry = {
+      synced,
+      timed: ytm?.timed ?? [],
+      plain: useYtm ? ytm.lyrics : (data?.plainLyrics ?? ""),
+      provider: useYtm ? "ytm" : "lrclib",
+      source: useYtm ? ytm.source : "",
+      instrumental: !useYtm && Boolean(data?.instrumental),
+      error: !useYtm && (lookupFailed || Boolean(track.videoId && !ytm && !data)),
+      at: Date.now(),
+    };
+    // Retry transient misses on the next play so plain text can gain timing.
+    if (track.videoId && ytm && !lookupFailed) {
       const cache = await readLyricsCache();
       cache[track.videoId] = entry;
       const keys = Object.keys(cache);

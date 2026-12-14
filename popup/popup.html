@@ -106,6 +106,7 @@
         <div class="tab active" data-tab="queue" data-i18n="tabQueue">Queue</div>
         <div class="tab" data-tab="history" data-i18n="tabHistory">History</div>
         <div class="tab" data-tab="lyrics" data-i18n="tabLyrics">Lyrics</div>
+        <button class="tab" type="button" id="comments-tab" data-tab="comments" data-i18n="tabComments" aria-controls="comments-pane" aria-pressed="false" hidden>Comments</button>
         <div class="tab" data-tab="search" data-i18n="tabSearch">Search</div>
         <div class="tab" data-tab="playlists" data-i18n="tabPlaylists">Playlists</div>
         <div class="tab" data-tab="home" data-i18n="tabHome">Home</div>
@@ -116,6 +117,15 @@
       <div id="history-list" hidden></div>
       <div id="home-list" hidden></div>
       <div id="lyrics-pane" hidden></div>
+      <section id="comments-pane" aria-labelledby="comments-tab" hidden>
+        <div class="comments-bar">
+          <button type="button" id="comments-open" hidden>
+            <span data-i18n="openInYtm">Open in YouTube Music</span>
+            <svg aria-hidden="true"><use href="#i-external"/></svg>
+          </button>
+        </div>
+        <div id="comments-list"></div>
+      </section>
       <div id="search-pane" hidden>
         <div id="search-box">
           <svg><use href="#i-search"/></svg>
@@ -129,8 +139,8 @@
         </div>
         <div id="search-results"></div>
       </div>
-      <!-- Opened from the album name in the byline; not a tab (the strip is
-           full at six) - it takes over the pane area and returns on back. -->
+      <!-- Opened from the album name in the byline. It replaces the pane area
+           and returns to the previous view on back. -->
       <div id="album-pane" hidden>
         <div id="album-bar">
           <button id="album-back">
@@ -174,6 +184,13 @@
         </div>
         <div class="settings-section">
           <div class="settings-label" data-i18n="settingsBehavior">Behavior</div>
+          <div class="setting-row" id="player-window-row" hidden>
+            <div class="setting-text">
+              <div class="setting-name" id="player-window-label" data-i18n="setPlayerWindow">Separate player window</div>
+              <div class="setting-sub" id="player-window-description" data-i18n="setPlayerWindowSub">When enabled, the toolbar icon opens a separate window.</div>
+            </div>
+            <button class="switch" id="set-player-window" role="switch" aria-labelledby="player-window-label" aria-describedby="player-window-description" aria-checked="false" disabled></button>
+          </div>
           <div class="setting-row">
             <div class="setting-text">
               <div class="setting-name" data-i18n="setLyrics">Lyrics</div>
@@ -190,6 +207,12 @@
               <button data-size="m">M</button>
               <button data-size="l">L</button>
             </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text">
+              <div class="setting-name" id="comments-setting-label" data-i18n="tabComments">Comments</div>
+            </div>
+            <button class="switch" type="button" id="set-comments" role="switch" aria-labelledby="comments-setting-label" aria-checked="false" disabled></button>
           </div>
           <div class="setting-row">
             <div class="setting-text">
