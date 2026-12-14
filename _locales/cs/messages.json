@@ -172,6 +172,7 @@
   "lyricsUnreachable": { "message": "Služba textů není dostupná. Zkusí se to při dalším přehrání." },
   "lyricsInstrumental": { "message": "Instrumentální skladba." },
   "lyricsNotFound": { "message": "K této skladbě nebyl nalezen text." },
+  "lyricsUntimed": { "message": "U této skladby není dostupné časování textu." },
   "lyricsNothingPlaying": { "message": "Nic nehraje." },
   "lyricsSongsOnly": { "message": "Texty jsou dostupné jen pro oficiální skladby." },
   "lyricsLooking": { "message": "Hledám text…" },

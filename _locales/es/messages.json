@@ -171,6 +171,7 @@
   "lyricsUnreachable": { "message": "No se pudo conectar con el servicio de letras. Se reintentará en la próxima reproducción." },
   "lyricsInstrumental": { "message": "Canción instrumental." },
   "lyricsNotFound": { "message": "No se encontró la letra de esta canción." },
+  "lyricsUntimed": { "message": "La letra de esta canción no tiene marcas de tiempo." },
   "lyricsNothingPlaying": { "message": "No hay nada sonando." },
   "lyricsSongsOnly": { "message": "Las letras solo están disponibles para canciones oficiales." },
   "lyricsLooking": { "message": "Buscando la letra…" },

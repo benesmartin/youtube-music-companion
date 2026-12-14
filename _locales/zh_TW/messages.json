@@ -165,6 +165,7 @@
   "lyricsUnreachable": { "message": "無法連上歌詞服務,下次播放時會再試一次。" },
   "lyricsInstrumental": { "message": "這是純音樂。" },
   "lyricsNotFound": { "message": "找不到這首歌曲的歌詞。" },
+  "lyricsUntimed": { "message": "這首歌的歌詞沒有時間標記。" },
   "lyricsNothingPlaying": { "message": "目前沒有播放任何內容。" },
   "lyricsSongsOnly": { "message": "只有官方歌曲提供歌詞。" },
   "lyricsLooking": { "message": "正在查詢歌詞…" },

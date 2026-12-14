@@ -225,7 +225,7 @@ ext.storage.onChanged.addListener((changes, area) => {
 
 const LYRICS_CACHE_LIMIT = 40;
 // Bump when matching logic changes to drop stale cached entries.
-const LYRICS_CACHE_VERSION = 5;
+const LYRICS_CACHE_VERSION = 6;
 // One budget for the whole get → search → title-only search chain.
 const LRCLIB_TIMEOUT_MS = 6000;
 
@@ -234,35 +234,54 @@ async function readLyricsCache() {
   return stored.lyricsCacheVersion === LYRICS_CACHE_VERSION ? stored.lyricsCache ?? {} : {};
 }
 
-// Fold case/diacritics/"(Remastered)"-suffixes so cosmetics don't block matches.
+// Keep accents and punctuation from getting in the way of track matching.
 function normalizeName(name) {
   return (name ?? "")
     .toLowerCase()
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .normalize("NFC")
-    .replace(/\(.*?\)|\[.*?\]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }
 
+function nameVariants(name) {
+  const text = (name ?? "").normalize("NFKC");
+  const groups = /\(([^()]*)\)|\[([^\[\]]*)\]/g;
+  const main = normalizeName(text.replace(groups, ""));
+  const variants = new Set([main, normalizeName(text)]);
+  // A title or artist in another script is often listed in parentheses,
+  // e.g. "Through the Night (밤편지)" or "IU (아이유)".
+  const usesLatin = /\p{Script=Latin}/u.test(main);
+  for (const group of text.matchAll(groups)) {
+    const alias = normalizeName(group[1] ?? group[2]);
+    if (/\p{L}/u.test(alias) && /\p{Script=Latin}/u.test(alias) !== usesLatin) {
+      variants.add(alias);
+    }
+  }
+  return [...variants].filter(Boolean);
+}
+
+const hasSyncedLyrics = (entry) => Boolean(entry?.syncedLyrics?.trim());
+
 // Fuzzy search returns wrong songs - demand a title match + artist overlap.
 function pickLyricsHit(hits, track) {
   if (!Array.isArray(hits) || !hits.length) return null;
-  const title = normalizeName(track.title);
-  const artist = normalizeName(track.artist);
-  if (!title || !artist) return null;
+  const titles = nameVariants(track.title);
+  const artists = nameVariants(track.artist);
+  const distance = (hit) => Math.abs((hit.duration ?? 0) - track.duration);
   const candidates = hits.filter((hit) => {
-    if (normalizeName(hit.trackName) !== title) return false;
-    const hitArtist = normalizeName(hit.artistName);
-    return hitArtist && (hitArtist.includes(artist) || artist.includes(hitArtist));
+    if (distance(hit) > 10 || !nameVariants(hit.trackName).some((name) => titles.includes(name))) {
+      return false;
+    }
+    return nameVariants(hit.artistName).some((credit) =>
+      artists.some((artist) => ` ${credit} `.includes(` ${artist} `) || ` ${artist} `.includes(` ${credit} `))
+    );
   });
-  if (!candidates.length) return null;
   candidates.sort(
-    (a, b) =>
-      Math.abs((a.duration ?? 0) - track.duration) - Math.abs((b.duration ?? 0) - track.duration)
+    (a, b) => Number(hasSyncedLyrics(b)) - Number(hasSyncedLyrics(a)) || distance(a) - distance(b)
   );
-  return Math.abs((candidates[0].duration ?? 0) - track.duration) <= 10 ? candidates[0] : null;
+  return candidates[0] ?? null;
 }
 
 async function lrclibSearch(query, signal) {
@@ -284,18 +303,23 @@ async function lrclibLookup(track) {
   });
   if (track.album) params.set("album_name", track.album);
   const res = await fetch(`https://lrclib.net/api/get?${params}`, { signal });
-  if (res.ok) return res.json();
-  // Miss - search and take the closest duration within reason.
-  let hit = pickLyricsHit(
-    await lrclibSearch({ track_name: track.title, artist_name: track.artist }, signal),
-    track
-  );
-  if (!hit) {
-    // Multi-artist bylines match no LRCLIB credit as a filter - retry on
-    // title alone; pickLyricsHit still demands the artist overlap.
-    hit = pickLyricsHit(await lrclibSearch({ track_name: track.title }, signal), track);
+  let fallback = res.ok ? await res.json() : null;
+  if (hasSyncedLyrics(fallback) || fallback?.instrumental) return fallback;
+  try {
+    // Search even if the exact lookup only has plain text. The title-only
+    // search also covers bilingual and multi-artist bylines.
+    for (const query of [
+      { track_name: track.title, artist_name: track.artist },
+      { track_name: track.title },
+    ]) {
+      const hit = pickLyricsHit(await lrclibSearch(query, signal), track);
+      if (hasSyncedLyrics(hit)) return hit;
+      fallback ??= hit;
+    }
+  } catch (error) {
+    if (!fallback) throw error;
   }
-  return hit;
+  return fallback;
 }
 
 // { lyrics: "" } is a definite miss; null means the bridge couldn't tell.

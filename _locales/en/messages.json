@@ -171,6 +171,7 @@
   "lyricsUnreachable": { "message": "Couldn’t reach the lyrics service. It’ll retry on the next play." },
   "lyricsInstrumental": { "message": "Instrumental track." },
   "lyricsNotFound": { "message": "No lyrics found for this track." },
+  "lyricsUntimed": { "message": "Timing is unavailable for this track." },
   "lyricsNothingPlaying": { "message": "Nothing is playing." },
   "lyricsSongsOnly": { "message": "Lyrics are available for official songs only." },
   "lyricsLooking": { "message": "Looking up lyrics…" },

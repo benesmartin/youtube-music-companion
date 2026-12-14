@@ -1867,18 +1867,18 @@ body.light #artwork-idle {
   padding: 3px 8px;
   border-radius: 6px;
   color: var(--text-dim);
-  cursor: pointer;
   transition: color 0.15s, background 0.15s;
 }
 
-.lyr-line:hover,
-.lyr-line:focus-visible {
+button.lyr-line:hover,
+button.lyr-line:focus-visible {
   background: var(--surface);
   color: var(--text);
 }
 
 .lyr-line.cur {
   color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
   font-weight: 600;
 }
 
@@ -1886,6 +1886,12 @@ body.light #artwork-idle {
   white-space: pre-wrap;
   color: var(--text-dim);
   padding: 2px 8px;
+}
+
+.lyr-timing-note {
+  padding: 3px 8px 8px;
+  color: var(--text-dim);
+  font-size: 11px;
 }
 
 .lyr-credit {

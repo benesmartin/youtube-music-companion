@@ -1250,7 +1250,8 @@ async function loadSettings() {
   // reworded or added strings): rebuild it and start over, once.
   const cacheStale =
     (overrideCatalog?.lang ?? "system") !== settings.language ||
-    (overrideCatalog && overrideCatalog.version !== ext.runtime.getManifest().version);
+    (overrideCatalog &&
+      (overrideCatalog.version !== ext.runtime.getManifest().version || !overrideCatalog.messages?.lyricsUntimed));
   if (cacheStale) applyLanguage(settings.language);
   try {
     if (sessionStorage.getItem("reopenSettings")) {
@@ -2840,6 +2841,13 @@ function showLyricsEntry(entry, track) {
   if (lines.length) {
     const { videoId, title, artist } = track;
     for (const line of lines) {
+      if (line.t === null) {
+        const untimed = document.createElement("div");
+        untimed.className = "lyr-line";
+        untimed.textContent = line.text;
+        pane.append(untimed);
+        continue;
+      }
       const button = document.createElement("button");
       button.type = "button";
       button.className = "lyr-line";
@@ -2852,8 +2860,12 @@ function showLyricsEntry(entry, track) {
       line.el = button;
       pane.append(button);
     }
-    lyricsLines = lines;
+    lyricsLines = lines.filter((line) => line.t !== null).sort((a, b) => a.t - b.t);
   } else if (entry.plain?.trim()) {
+    const notice = document.createElement("div");
+    notice.className = "lyr-timing-note";
+    notice.textContent = t("lyricsUntimed");
+    pane.append(notice);
     const div = document.createElement("div");
     div.className = "lyr-plain";
     div.textContent = entry.plain.trim();

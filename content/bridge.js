@@ -1706,11 +1706,43 @@
   }
 
   // ---- lyrics (YTM's own Lyrics tab) ----
-  // next → the watch tab whose browseId starts MPLYt → browse → a
-  // musicDescriptionShelfRenderer (text + "Source: LyricFind" footer, both
-  // localized). No lyrics: the tab is missing or unselectable, or the browse
-  // answers with a messageRenderer. { lyrics: "" } is that definite miss;
-  // null means we couldn't tell.
+  // The watch response gives us the lyrics browse ID. The mobile browse
+  // response can include line timing; the desktop shelf usually has text.
+  const LYRICS_MOBILE_CLIENT = { clientName: "ANDROID_MUSIC", clientVersion: "7.21.50" };
+
+  function readLyricsBrowse(data) {
+    const contents = data?.contents;
+    const model = contents?.elementRenderer?.newElement?.type?.componentType?.model;
+    if (contents?.messageRenderer || model?.musicMessageModel) return { lyrics: "", source: "" };
+    const timed = model?.timedLyricsModel?.lyricsData;
+    if (Array.isArray(timed?.timedLyricsData)) {
+      const lines = timed.timedLyricsData.map((line) => {
+        const rawStart = line?.cueRange?.startTimeMilliseconds;
+        const start = rawStart == null || rawStart === "" ? NaN : Number(rawStart);
+        const end = Number(line?.cueRange?.endTimeMilliseconds);
+        return {
+          text: typeof line?.lyricLine === "string" ? line.lyricLine.trim() : "",
+          t: Number.isFinite(start) && start >= 0 ? start / 1000 : null,
+          end: Number.isFinite(end) && end > start ? end / 1000 : null,
+        };
+      }).filter((line) => line.text);
+      if (lines.length) {
+        return {
+          lyrics: lines.map((line) => line.text).join("\n"),
+          timed: lines.some((line) => line.t !== null) ? lines : [],
+          source: typeof timed.sourceMessage === "string" ? timed.sourceMessage : "",
+        };
+      }
+    }
+    const shelf = (contents?.sectionListRenderer?.contents ?? []).find(
+      (section) => section.musicDescriptionShelfRenderer
+    )?.musicDescriptionShelfRenderer;
+    return shelf ? {
+      lyrics: runsText(shelf.description).replace(/\r\n?/g, "\n").trim(),
+      source: runsText(shelf.footer).trim(),
+    } : null;
+  }
+
   async function getLyrics(videoId) {
     try {
       if (!videoId) return null;
@@ -1723,41 +1755,20 @@
         .map((entry) => entry.tabRenderer)
         .find((renderer) => renderer?.endpoint?.browseEndpoint?.browseId?.startsWith("MPLYt"));
       if (!tab || tab.unselectable) return { lyrics: "", source: "" };
-      const data = await innertubeRequest("browse", {
-        browseId: tab.endpoint.browseEndpoint.browseId,
-      });
-      if (data?.contents?.messageRenderer) return { lyrics: "", source: "" };
-      const timed = data?.contents?.elementRenderer?.newElement?.type?.componentType
-        ?.model?.timedLyricsModel?.lyricsData;
-      if (Array.isArray(timed?.timedLyricsData)) {
-        const lines = timed.timedLyricsData.map(({ lyricLine, cueRange }) => {
-          const text = typeof lyricLine === "string" ? lyricLine.trim() : "";
-          const start = cueRange?.startTimeMilliseconds;
-          const end = Number(cueRange?.endTimeMilliseconds);
-          return {
-            text,
-            t: start == null || start === "" ? NaN : Number(start) / 1000,
-            end: Number.isFinite(end) && end > Number(start) ? end / 1000 : null,
-          };
-        }).filter((line) => line.text);
-        if (lines.length) {
-          return {
-            lyrics: lines.map((line) => line.text).join("\n"),
-            timed: lines.every((line) => Number.isFinite(line.t) && line.t >= 0)
-              ? lines.sort((a, b) => a.t - b.t)
-              : [],
-            source: typeof timed.sourceMessage === "string" ? timed.sourceMessage : "",
-          };
-        }
-      }
-      const shelf = (data?.contents?.sectionListRenderer?.contents ?? []).find(
-        (section) => section.musicDescriptionShelfRenderer
-      )?.musicDescriptionShelfRenderer;
-      if (!shelf) return null;
-      return {
-        lyrics: runsText(shelf.description).replace(/\r\n?/g, "\n").trim(),
-        source: runsText(shelf.footer).trim(),
-      };
+      const { browseId } = tab.endpoint.browseEndpoint;
+      const web = cfgGet("INNERTUBE_CONTEXT");
+      const { hl, gl, visitorData } = web?.client ?? {};
+      const mobile = readLyricsBrowse(await innertubeRequest("browse", {
+        browseId,
+        context: {
+          client: { ...LYRICS_MOBILE_CLIENT, hl, gl, visitorData },
+          user: web?.user ?? {},
+        },
+      }).catch(() => null));
+      if (mobile?.lyrics) return mobile;
+
+      // The current session or client version can affect the mobile reply.
+      return readLyricsBrowse(await innertubeRequest("browse", { browseId }));
     } catch (err) {
       return null;
     }

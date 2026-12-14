@@ -165,6 +165,7 @@
   "lyricsUnreachable": { "message": "가사 서비스에 연결하지 못했습니다. 다음 재생 때 다시 시도합니다." },
   "lyricsInstrumental": { "message": "연주곡입니다." },
   "lyricsNotFound": { "message": "이 곡의 가사를 찾지 못했습니다." },
+  "lyricsUntimed": { "message": "이 곡은 가사 시간 정보가 없어요." },
   "lyricsNothingPlaying": { "message": "재생 중인 곡이 없습니다." },
   "lyricsSongsOnly": { "message": "가사는 공식 음원에서만 제공됩니다." },
   "lyricsLooking": { "message": "가사 검색 중…" },
