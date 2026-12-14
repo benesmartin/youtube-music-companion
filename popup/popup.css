@@ -40,6 +40,51 @@ body {
   font-size: 14px;
 }
 
+/* The detached player uses the available window space, including after a
+   resize. Only the active pane scrolls; the player controls stay visible. */
+body.standalone {
+  width: 100%;
+  min-width: 360px;
+  height: 100vh;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+}
+
+body.standalone #player {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+body.standalone #header,
+body.standalone #tabs {
+  flex: none;
+}
+
+body.standalone #artwork,
+body.standalone #artwork-idle {
+  width: clamp(86px, calc(100vw - 274px), 176px);
+}
+
+body.standalone #queue-list,
+body.standalone #history-list,
+body.standalone #home-list,
+body.standalone #lyrics-pane,
+body.standalone #search-pane,
+body.standalone #playlists-pane,
+body.standalone #album-pane,
+body.standalone #settings-pane {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+body.standalone #search-results {
+  min-height: 0;
+}
+
 button {
   background: none;
   border: none;
@@ -1815,6 +1860,10 @@ body.light #artwork-idle {
 }
 
 .lyr-line {
+  display: block;
+  width: 100%;
+  text-align: start;
+  font: inherit;
   padding: 3px 8px;
   border-radius: 6px;
   color: var(--text-dim);
@@ -1822,7 +1871,8 @@ body.light #artwork-idle {
   transition: color 0.15s, background 0.15s;
 }
 
-.lyr-line:hover {
+.lyr-line:hover,
+.lyr-line:focus-visible {
   background: var(--surface);
   color: var(--text);
 }

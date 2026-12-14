@@ -417,6 +417,7 @@ function readState() {
     artwork: artworkSrc ? upscaleArtwork(artworkSrc) : "",
     playing: isPlaying(),
     position: progressInfo()?.position ?? media?.currentTime ?? 0,
+    lyricsPosition: media?.readyState > 0 ? media.currentTime : undefined,
     duration: progressInfo()?.duration ?? (Number.isFinite(media?.duration) ? media.duration : 0),
     volume: sliderVolume() ?? pageStatus?.volume ?? (media ? Math.round(media.volume * 100) : 100),
     muted: pageStatus?.muted ?? media?.muted ?? false,
@@ -982,6 +983,15 @@ const commands = {
     const media = video();
     if (!media || !Number.isFinite(media.duration)) return false;
     media.currentTime = Math.min(Math.max(0, payload.position), Math.max(0, media.duration - 1));
+    return true;
+  },
+  seekLyric({ position, videoId, title, artist }) {
+    const state = readState();
+    if (!state.available || !Number.isFinite(position)) return false;
+    const sameTrack = videoId ? videoId === state.videoId : title === state.title && artist === state.artist;
+    if (!sameTrack || !commands.seek({ position })) return false;
+    if (wantPlaying !== null) wantPlaying = true;
+    else if (!isPlaying()) return commands.playPause();
     return true;
   },
   volumeUp: () => commands.setVolume({ volume: Math.min(100, currentVolume() + 10) }),

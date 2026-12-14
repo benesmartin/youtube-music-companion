@@ -1705,7 +1705,7 @@
     }
   }
 
-  // ---- lyrics (YTM's own Lyrics tab, the fallback behind LRCLIB) ----
+  // ---- lyrics (YTM's own Lyrics tab) ----
   // next → the watch tab whose browseId starts MPLYt → browse → a
   // musicDescriptionShelfRenderer (text + "Source: LyricFind" footer, both
   // localized). No lyrics: the tab is missing or unselectable, or the browse
@@ -1727,6 +1727,29 @@
         browseId: tab.endpoint.browseEndpoint.browseId,
       });
       if (data?.contents?.messageRenderer) return { lyrics: "", source: "" };
+      const timed = data?.contents?.elementRenderer?.newElement?.type?.componentType
+        ?.model?.timedLyricsModel?.lyricsData;
+      if (Array.isArray(timed?.timedLyricsData)) {
+        const lines = timed.timedLyricsData.map(({ lyricLine, cueRange }) => {
+          const text = typeof lyricLine === "string" ? lyricLine.trim() : "";
+          const start = cueRange?.startTimeMilliseconds;
+          const end = Number(cueRange?.endTimeMilliseconds);
+          return {
+            text,
+            t: start == null || start === "" ? NaN : Number(start) / 1000,
+            end: Number.isFinite(end) && end > Number(start) ? end / 1000 : null,
+          };
+        }).filter((line) => line.text);
+        if (lines.length) {
+          return {
+            lyrics: lines.map((line) => line.text).join("\n"),
+            timed: lines.every((line) => Number.isFinite(line.t) && line.t >= 0)
+              ? lines.sort((a, b) => a.t - b.t)
+              : [],
+            source: typeof timed.sourceMessage === "string" ? timed.sourceMessage : "",
+          };
+        }
+      }
       const shelf = (data?.contents?.sectionListRenderer?.contents ?? []).find(
         (section) => section.musicDescriptionShelfRenderer
       )?.musicDescriptionShelfRenderer;

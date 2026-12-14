@@ -5,6 +5,19 @@ const ext = globalThis.browser ?? globalThis.chrome;
 
 const el = (id) => document.getElementById(id);
 
+const isPlayerWindow = new URLSearchParams(location.search).get("window") === "1";
+document.body.classList.toggle("standalone", isPlayerWindow);
+if (isPlayerWindow) {
+  ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg?.type !== "getPlayerWindow") return false;
+    ext.windows.getCurrent().then(
+      (player) => sendResponse({ playerWindowId: player.id }),
+      () => sendResponse(null)
+    );
+    return true;
+  });
+}
+
 // Strings live in _locales/<lang>/messages.json. The browser picks the
 // catalog by its UI language; settings.language overrides that with one of
 // LANGUAGES. The override is cached whole in localStorage because the
@@ -66,6 +79,7 @@ function tn(base, count, ...subs) {
 
 // Screen readers pick their voice from lang.
 document.documentElement.lang = catalogLang;
+if (isPlayerWindow) document.title = t("actionTitle");
 
 // Static markup: data-i18n fills textContent, data-i18n-title the title,
 // data-i18n-placeholder the placeholder; data-i18n-args passes one
@@ -175,6 +189,7 @@ function renderIdle() {
   el("copy-link").disabled = true;
   el("copy-info").disabled = true;
   updateCaptureBar();
+  if (activeTab === "lyrics") renderLyrics();
 }
 
 el("ad-skip").addEventListener("click", () => focusYtmTab());
@@ -194,6 +209,7 @@ function showPendingTrack(item) {
   pendingTrackTimer = setTimeout(() => {
     pendingTrackHold = null;
   }, 12000);
+  if (activeTab === "lyrics") renderLyrics();
   el("title").textContent = item.title;
   el("title").title = "";
   el("artist").textContent = item.artist ?? "";
@@ -236,6 +252,7 @@ function render(state) {
     adState = state.ad
       ? { left: state.adLeft ?? null, duration: state.adDuration ?? null, skippable: Boolean(state.adSkippable) }
       : null;
+    if (adState && activeTab === "lyrics") renderLyrics();
     // SPA navigation blanks the bar briefly - only bail if it stays gone.
     if (lastState?.available) {
       if (!emptyTimer) {
@@ -251,6 +268,7 @@ function render(state) {
   }
   clearTimeout(emptyTimer);
   emptyTimer = null;
+  adState = null;
   playerView.hidden = false;
   emptyView.hidden = true;
   playerView.classList.remove("idle", "ad");
@@ -280,9 +298,8 @@ function render(state) {
   updateCaptureBar();
   // Must run AFTER lastState updates - renderLyrics reads it.
   if (activeTab === "lyrics") {
-    const lyricsStateKey = state.videoId || `${state.title}|${state.artist}`;
-    if (lyricsStateKey !== lyricsRenderKey) renderLyrics();
-    else updateLyricsHighlight(state.position);
+    if (lyricsTrackKey(state) !== lyricsRenderKey) renderLyrics();
+    else updateLyricsHighlight(state.lyricsPosition ?? state.position);
   }
   el("album").classList.toggle("link", Boolean(state.albumUrl));
   el("radio").disabled = !state.videoId;
@@ -475,10 +492,23 @@ el("volume").addEventListener("input", () => {
   }
 });
 
-el("open-ytm").addEventListener("click", async () => {
-  await ext.tabs.create({ url: YTM_BASE });
-  window.close();
-});
+async function openBrowserTab(url) {
+  if (!isPlayerWindow) {
+    await ext.tabs.create({ url });
+    window.close();
+    return;
+  }
+  // The standalone window should keep its one player tab.
+  const browserWindow = await ext.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
+  if (browserWindow) {
+    await ext.tabs.create({ windowId: browserWindow.id, url });
+    await ext.windows.update(browserWindow.id, { focused: true });
+  } else {
+    await ext.windows.create({ url });
+  }
+}
+
+el("open-ytm").addEventListener("click", () => openBrowserTab(YTM_BASE));
 
 // ---- more-actions sheet ----
 // Slides over the tab area; persists until a click lands outside it.
@@ -730,7 +760,7 @@ async function focusYtmTab() {
   if (currentTabId === null) return;
   const tab = await ext.tabs.update(currentTabId, { active: true });
   await ext.windows.update(tab.windowId, { focused: true });
-  window.close();
+  if (!isPlayerWindow) window.close();
 }
 
 function goTo(command) {
@@ -1020,6 +1050,34 @@ function renderQueue(queue) {
 }
 
 // ---- settings (theme) ----
+
+const playerWindowSwitch = el("set-player-window");
+if (ext.windows?.create) {
+  el("player-window-row").hidden = false;
+  const showPlayerWindow = (separate) => {
+    playerWindowSwitch.classList.toggle("on", separate);
+    playerWindowSwitch.setAttribute("aria-checked", String(separate));
+  };
+  ext.storage.local.get("playerWindow").then(({ playerWindow }) => {
+    showPlayerWindow(playerWindow === true);
+    playerWindowSwitch.disabled = false;
+  }).catch(() => {});
+  ext.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.playerWindow) showPlayerWindow(changes.playerWindow.newValue === true);
+  });
+  playerWindowSwitch.addEventListener("click", async () => {
+    const separate = playerWindowSwitch.getAttribute("aria-checked") !== "true";
+    playerWindowSwitch.disabled = true;
+    try {
+      await ext.storage.local.set({ playerWindow: separate });
+      showPlayerWindow(separate);
+    } catch {
+      showToast(t("setPlayerWindowFailed"));
+    } finally {
+      playerWindowSwitch.disabled = false;
+    }
+  });
+}
 
 const DEFAULT_SETTINGS = {
   theme: "dark", // "dark" | "light" | "system"
@@ -1672,8 +1730,7 @@ async function renderShortcuts() {
     note.className = "settings-manage";
     note.textContent = t("shortcutEditInBrowser");
     note.addEventListener("click", () => {
-      ext.tabs.create({ url: "chrome://extensions/shortcuts" });
-      window.close();
+      openBrowserTab("chrome://extensions/shortcuts");
     });
     wrap.append(note);
   }
@@ -2670,18 +2727,25 @@ el("album-open").addEventListener("click", () => {
   focusYtmTab();
 });
 
-// ---- lyrics (LRCLIB) ----
+// ---- lyrics ----
 // Opt-in (sends title/artist to lrclib.net), official songs only.
 
 const LYRICS_TYPES = new Set(["MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV"]);
 
 let lyricsEnabled = null; // null = not read from storage yet
-let lyricsKey = null; // track the pane currently reflects
-let lyricsRenderKey = null; // track renderLyrics last ran for (any outcome)
+let lyricsRenderKey = null;
 const LYRICS_SETTLE_MS = 800; // matches the tab's first prefetch delay
 let lyricsLines = null; // [{t, text, el}] when synced lyrics are shown
+let activeLyric = null;
 let lyricsFetchId = 0;
 let lyricsScrollHold = 0; // pause autoscroll until this timestamp
+
+function lyricsTrackKey(state) {
+  if (pendingTrackHold) return "pending";
+  if (adState) return "ad";
+  if (!state?.available || !state.title) return "idle";
+  return JSON.stringify([state.videoId || [state.title, state.artist], lyricsEligible(state)]);
+}
 
 function lyricsEligible(state) {
   if (!state?.available || !state.title) return false;
@@ -2698,17 +2762,6 @@ function lyricsNote(text) {
   note.textContent = text;
   pane.append(note);
   return note;
-}
-
-async function getLyricsEnabled() {
-  if (lyricsEnabled === null) {
-    try {
-      lyricsEnabled = Boolean((await ext.storage.local.get("lyricsEnabled")).lyricsEnabled);
-    } catch {
-      lyricsEnabled = false;
-    }
-  }
-  return lyricsEnabled;
 }
 
 function renderLyricsOptIn() {
@@ -2742,7 +2795,8 @@ function setLyricsEnabled(value) {
   } catch {
     // session-only preference
   }
-  lyricsKey = null; // force the pane to re-evaluate (fetch or opt-in prompt)
+  lyricsRenderKey = null;
+  lyricsFetchId += 1;
   if (!value && activeTab === "lyrics") switchTab(homeTab());
   else if (activeTab === "lyrics") renderLyrics();
 }
@@ -2769,7 +2823,7 @@ function parseLrc(text) {
   return lines.sort((a, b) => a.t - b.t);
 }
 
-function showLyricsEntry(entry) {
+function showLyricsEntry(entry, track) {
   const pane = el("lyrics-pane");
   pane.textContent = "";
   lyricsLines = null;
@@ -2781,54 +2835,53 @@ function showLyricsEntry(entry) {
     lyricsNote(t("lyricsInstrumental"));
     return;
   }
-  if (entry.synced) {
-    const lines = parseLrc(entry.synced);
-    if (lines.length) {
-      for (const line of lines) {
-        const div = document.createElement("div");
-        div.className = "lyr-line";
-        div.textContent = line.text;
-        div.addEventListener("click", () => send("seek", { position: line.t }));
-        line.el = div;
-        pane.append(div);
-      }
-      lyricsLines = lines;
-      updateLyricsHighlight(lastState?.position ?? 0, true);
-      return;
+  const lines = entry.timed?.length ? entry.timed : parseLrc(entry.synced);
+  if (lines.length) {
+    const { videoId, title, artist } = track;
+    for (const line of lines) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "lyr-line";
+      button.textContent = line.text;
+      button.addEventListener("click", () => {
+        if (adState || pendingTrackHold || lyricsTrackKey(lastState) !== lyricsRenderKey) return;
+        send("seekLyric", { position: line.t, videoId, title, artist });
+        lyricsScrollHold = 0;
+      });
+      line.el = button;
+      pane.append(button);
     }
-  }
-  if (entry.plain?.trim()) {
+    lyricsLines = lines;
+  } else if (entry.plain?.trim()) {
     const div = document.createElement("div");
     div.className = "lyr-plain";
     div.textContent = entry.plain.trim();
     pane.append(div);
-    if (entry.provider === "ytm") {
-      const credit = document.createElement("div");
-      credit.className = "lyr-credit";
-      credit.textContent = entry.source || t("lyricsFromYtm");
-      pane.append(credit);
-    }
-    pane.scrollTop = 0;
+  } else {
+    lyricsNote(t("lyricsNotFound"));
     return;
   }
-  lyricsNote(t("lyricsNotFound"));
+  if (entry.provider === "ytm") {
+    const credit = document.createElement("div");
+    credit.className = "lyr-credit";
+    credit.textContent = entry.source || t("lyricsFromYtm");
+    pane.append(credit);
+  }
+  updateLyricsHighlight(lastState?.lyricsPosition ?? lastState?.position ?? 0, true);
 }
 
 function updateLyricsHighlight(position, force = false) {
-  if (!lyricsLines || el("lyrics-pane").hidden) return;
-  // Closest stamp wins - source offsets err by half a gap instead of a full one.
-  let current = -1;
-  let best = Infinity;
-  for (let i = 0; i < lyricsLines.length; i++) {
-    const distance = Math.abs(lyricsLines[i].t - position);
-    if (distance < best) {
-      best = distance;
-      current = i;
-    }
-  }
-  lyricsLines.forEach((line, i) => line.el.classList.toggle("cur", i === current));
-  if (current >= 0 && (force || Date.now() > lyricsScrollHold)) {
-    lyricsLines[current].el.scrollIntoView({
+  if (!lyricsLines || el("lyrics-pane").hidden || settings.compact) return;
+  const line = lyricsLines.findLast((line) => line.t <= position);
+  const current = line && (line.end == null || position < line.end) ? line.el : null;
+  if (!force && current === activeLyric) return;
+  activeLyric?.classList.remove("cur");
+  activeLyric?.removeAttribute("aria-current");
+  activeLyric = current;
+  activeLyric?.classList.add("cur");
+  activeLyric?.setAttribute("aria-current", "true");
+  if (activeLyric && (force || Date.now() > lyricsScrollHold)) {
+    activeLyric.scrollIntoView({
       block: "center",
       behavior: force ? "auto" : "smooth",
     });
@@ -2836,49 +2889,51 @@ function updateLyricsHighlight(position, force = false) {
 }
 
 // Manual scrolling pauses the autoscroll so it doesn't fight the user.
-el("lyrics-pane").addEventListener("wheel", () => {
-  lyricsScrollHold = Date.now() + 4000;
-});
+for (const event of ["wheel", "touchmove"]) {
+  el("lyrics-pane").addEventListener(event, () => {
+    lyricsScrollHold = Date.now() + 4000;
+  }, { passive: true });
+}
 
 async function renderLyrics() {
   const state = lastState;
-  // render() re-invokes only when this key changes, whatever the outcome.
-  lyricsRenderKey =
-    state?.available && state.title ? state.videoId || `${state.title}|${state.artist}` : null;
-  if (!state?.available || !state.title) {
-    lyricsKey = null;
-    lyricsLines = null;
+  const key = lyricsTrackKey(state);
+  if (key === lyricsRenderKey) {
+    updateLyricsHighlight(state?.lyricsPosition ?? state?.position ?? 0, true);
+    return;
+  }
+  lyricsRenderKey = key;
+  const fetchId = ++lyricsFetchId;
+  lyricsLines = null;
+  activeLyric = null;
+  lyricsScrollHold = 0;
+  el("lyrics-pane").scrollTop = 0;
+  if (key === "pending") {
+    lyricsNote(t("lyricsLooking"));
+    return;
+  }
+  if (key === "ad" || key === "idle") {
     lyricsNote(t(adState ? "adPlaying" : "lyricsNothingPlaying"));
     return;
   }
   if (!lyricsEligible(state)) {
-    lyricsKey = null;
-    lyricsLines = null;
     lyricsNote(t("lyricsSongsOnly"));
     return;
   }
-  if (!(await getLyricsEnabled())) {
-    lyricsKey = null;
-    lyricsLines = null;
+  if (!lyricsEnabled) {
     renderLyricsOptIn();
     return;
   }
-  const key = state.videoId || `${state.title}|${state.artist}`;
-  if (key === lyricsKey) return; // pane already reflects this track
-  lyricsKey = key;
   lyricsNote(t("lyricsLooking"));
-  const fetchId = ++lyricsFetchId;
   // The videoId flips before the bar's title and duration do. A lookup sent
   // in that window asks LRCLIB about the previous track and the background
   // caches the answer under the NEW id. Let the bar settle first (the tab's
   // own prefetch waits the same way) and read the state again at send time.
   await new Promise((resolve) => setTimeout(resolve, LYRICS_SETTLE_MS));
-  if (fetchId !== lyricsFetchId) return;
   const settled = lastState;
-  if (!settled || (settled.videoId || `${settled.title}|${settled.artist}`) !== key) return;
+  if (fetchId !== lyricsFetchId || lyricsTrackKey(settled) !== key) return;
   if (!settled.duration) {
     // Still no duration - the next state push re-enters renderLyrics.
-    lyricsKey = null;
     lyricsRenderKey = null;
     return;
   }
@@ -2899,8 +2954,8 @@ async function renderLyrics() {
   } catch {
     entry = null;
   }
-  if (fetchId !== lyricsFetchId) return; // a newer track superseded this fetch
-  showLyricsEntry(entry ?? { synced: "", plain: "", instrumental: false });
+  if (fetchId !== lyricsFetchId || lyricsTrackKey(lastState) !== key) return;
+  showLyricsEntry(entry ?? { error: true }, settled);
 }
 
 // Jump to Queue once the picked song is confirmed playing AND a fresh queue
@@ -2970,7 +3025,9 @@ for (const tab of document.querySelectorAll(".tab")) {
 }
 
 async function connect() {
+  if (port) return;
   const tabs = await ext.tabs.query({ url: "https://music.youtube.com/*" });
+  if (port) return;
   // Audible tabs first, discarded ones last (they have no content script),
   // most recently used within each group.
   const rank = (t) => (t.audible ? 0 : t.discarded ? 2 : 1);
@@ -3013,9 +3070,14 @@ el("empty-open").addEventListener("click", async () => {
     const tab = await ext.tabs.update(sleepingTabId, { active: true });
     if (tab?.windowId !== undefined) await ext.windows.update(tab.windowId, { focused: true });
   } catch {
-    // the tab went away; the next popup open will report honestly
+    // The tab may have been closed.
   }
-  window.close();
+  if (!isPlayerWindow) window.close();
+  else {
+    reconnectAttempts = 0;
+    wakeState = null;
+    connect();
+  }
 });
 
 function showWaking() {
@@ -3069,7 +3131,7 @@ el("empty-allow").addEventListener("click", () => {
     },
     () => {}
   );
-  if (ext.runtime.getBrowserInfo) setTimeout(() => window.close(), 100);
+  if (!isPlayerWindow && ext.runtime.getBrowserInfo) setTimeout(() => window.close(), 100);
 });
 
 function resetEmptyCopy() {
@@ -3266,8 +3328,12 @@ function tryTab(candidates, index) {
     port = null;
     // A dead tab (no content script) drops the port before ever speaking -
     // fall through to the next candidate. A live one closing means retry all.
-    if (alive) connect();
-    else tryTab(candidates, index + 1);
+    if (alive) {
+      lastState = null;
+      adState = null;
+      if (activeTab === "lyrics") renderLyrics();
+      connect();
+    } else tryTab(candidates, index + 1);
   });
 }
 
@@ -3458,6 +3524,15 @@ el("rate-go").addEventListener("click", () => (updateAnnounced ? answerUpdate(tr
 el("rate-dismiss").addEventListener("click", () =>
   updateAnnounced ? answerUpdate(false) : answerRate(false)
 );
+
+if (isPlayerWindow) {
+  ext.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (!port && changeInfo.status === "complete" && tab.url?.startsWith(YTM_BASE)) {
+      reconnectAttempts = 0;
+      connect();
+    }
+  });
+}
 
 loadSettings();
 connect();
