@@ -300,7 +300,7 @@ function render(state) {
   // Must run AFTER lastState updates - renderLyrics reads it.
   if (activeTab === "lyrics") {
     if (lyricsTrackKey(state) !== lyricsRenderKey) renderLyrics();
-    else updateLyricsHighlight(state.lyricsPosition ?? state.position);
+    else updateLyricsHighlight(state.position);
   }
   el("album").classList.toggle("link", Boolean(state.albumUrl));
   el("radio").disabled = !state.videoId;
@@ -2880,13 +2880,21 @@ function showLyricsEntry(entry, track) {
     credit.textContent = entry.source || t("lyricsFromYtm");
     pane.append(credit);
   }
-  updateLyricsHighlight(lastState?.lyricsPosition ?? lastState?.position ?? 0, true);
+  updateLyricsHighlight(lastState?.position ?? 0, true);
 }
 
 function updateLyricsHighlight(position, force = false) {
   if (!lyricsLines || el("lyrics-pane").hidden || settings.compact) return;
-  const line = lyricsLines.findLast((line) => line.t <= position);
-  const current = line && (line.end == null || position < line.end) ? line.el : null;
+  // Match the closest timestamp so the player follows the original behavior.
+  let current = null;
+  let best = Infinity;
+  for (const line of lyricsLines) {
+    const distance = Math.abs(line.t - position);
+    if (distance < best) {
+      best = distance;
+      current = line.el;
+    }
+  }
   if (!force && current === activeLyric) return;
   activeLyric?.classList.remove("cur");
   activeLyric?.removeAttribute("aria-current");
@@ -2912,7 +2920,7 @@ async function renderLyrics() {
   const state = lastState;
   const key = lyricsTrackKey(state);
   if (key === lyricsRenderKey) {
-    updateLyricsHighlight(state?.lyricsPosition ?? state?.position ?? 0, true);
+    updateLyricsHighlight(state?.position ?? 0, true);
     return;
   }
   lyricsRenderKey = key;

@@ -417,7 +417,6 @@ function readState() {
     artwork: artworkSrc ? upscaleArtwork(artworkSrc) : "",
     playing: isPlaying(),
     position: progressInfo()?.position ?? media?.currentTime ?? 0,
-    lyricsPosition: media?.readyState > 0 ? media.currentTime : undefined,
     duration: progressInfo()?.duration ?? (Number.isFinite(media?.duration) ? media.duration : 0),
     volume: sliderVolume() ?? pageStatus?.volume ?? (media ? Math.round(media.volume * 100) : 100),
     muted: pageStatus?.muted ?? media?.muted ?? false,

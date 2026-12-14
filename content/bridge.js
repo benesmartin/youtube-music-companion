@@ -1719,11 +1719,9 @@
       const lines = timed.timedLyricsData.map((line) => {
         const rawStart = line?.cueRange?.startTimeMilliseconds;
         const start = rawStart == null || rawStart === "" ? NaN : Number(rawStart);
-        const end = Number(line?.cueRange?.endTimeMilliseconds);
         return {
           text: typeof line?.lyricLine === "string" ? line.lyricLine.trim() : "",
           t: Number.isFinite(start) && start >= 0 ? start / 1000 : null,
-          end: Number.isFinite(end) && end > start ? end / 1000 : null,
         };
       }).filter((line) => line.text);
       if (lines.length) {
